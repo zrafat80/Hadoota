@@ -14,13 +14,13 @@ export class CreateOrderDto {
   @IsDate()
   date?: Date;
 
-  @IsNotEmpty()
-  @IsNumber()
-  inventoryId: number;
+  // @IsNotEmpty()
+  // @IsNumber()
+  // inventoryId: number;
 
-  @IsNotEmpty()
-  @IsNumber()
-  clientId: number;
+  // @IsNotEmpty()
+  // @IsNumber()
+  // clientId: number;
 
   @IsOptional()
   @IsNumber()
@@ -33,4 +33,8 @@ export class CreateOrderDto {
   @IsNotEmpty()
   @IsArray()
   items: CreateOrderItemDto[];
+  
+  @IsNotEmpty()
+  @IsNumber()
+  addressId: number;
 }

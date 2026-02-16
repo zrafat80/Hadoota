@@ -33,16 +33,11 @@ export class StatusService implements OnModuleInit {
   async findOne(id: number) {
     const status = await this.statusRepository.findOne({
       where: { id },
-      relations: ['purchaseRequests'],
     });
     if (!status)
       throw new NotFoundException({ message: `No status with ID of (${id})!` });
 
-    const purchaseRequestIds = status.purchaseRequests.map(
-      (purchaseRequest) => purchaseRequest.id,
-    );
-    delete status.purchaseRequests;
-    return { ...status, purchaseRequestIds };
+    return { ...status };
   }
 
   async findOneByName(name: string) {

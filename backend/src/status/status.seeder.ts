@@ -11,8 +11,9 @@ export class StatusSeeder {
 
   async seed() {
     console.log('Seeding statuses...');
+
     const statuses = [
-      // Purchase request statuses
+      // ================= Purchase request statuses =================
       {
         name: 'purchase_request_pending',
         nameAr: 'طلب شراء قيد الانتظار',
@@ -46,12 +47,18 @@ export class StatusSeeder {
         descriptionAr: 'تم اكمال طلب الشراء',
       },
 
-      // Order statuses
+      // ================= Order statuses =================
       {
         name: 'order_pending',
         nameAr: 'طلب بيع قيد الانتظار',
         description: 'Order is pending and awaiting processing',
         descriptionAr: 'الطلب قيد الانتظار وفي انتظار المعالجة',
+      },
+      {
+        name: 'order_shipped',
+        nameAr: 'طلب تم شحنه',
+        description: 'Order has been shipped and is on the way',
+        descriptionAr: 'تم شحن الطلب وهو في الطريق',
       },
       {
         name: 'order_cancelled',
@@ -62,8 +69,35 @@ export class StatusSeeder {
       {
         name: 'order_completed',
         nameAr: 'طلب مكتمل',
-        description: 'Order has been completed and processed',
-        descriptionAr: 'تم إكمال الطلب ومعالجته',
+        description: 'Order has been delivered and completed',
+        descriptionAr: 'تم تسليم الطلب واكتماله',
+      },
+
+      // ================= Return statuses =================
+      {
+        name: 'return_requested',
+        nameAr: 'طلب إرجاع قيد المراجعة',
+        description: 'Return has been requested and is awaiting approval',
+        descriptionAr: 'طلب الإرجاع قيد المراجعة',
+      },
+      {
+        name: 'return_approved',
+        nameAr: 'طلب إرجاع موافق عليه',
+        description: 'Return has been approved',
+        descriptionAr: 'تمت الموافقة على طلب الإرجاع',
+      },
+      {
+        name: 'return_rejected',
+        nameAr: 'طلب إرجاع مرفوض',
+        description: 'Return has been rejected',
+        descriptionAr: 'تم رفض طلب الإرجاع',
+      },
+      {
+        name: 'return_completed',
+        nameAr: 'طلب إرجاع مكتمل',
+        description:
+          'Returned items received and inventory updated successfully',
+        descriptionAr: 'تم استلام المنتجات المرتجعة وتحديث المخزون',
       },
     ];
 
@@ -77,6 +111,7 @@ export class StatusSeeder {
         await this.statusRepository.save(status);
       }
     }
+
     console.log('Status seeded successfully');
   }
 }

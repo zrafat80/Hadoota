@@ -1,24 +1,37 @@
-import { Module } from '@nestjs/common';
+import {
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  RequestMethod,
+} from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ConfigModule } from '@nestjs/config';
+import { MailerModule } from '@nestjs-modules/mailer';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core'; // Added APP_FILTER
+
+// Controllers & Services
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { SuppliersModule } from './suppliers/suppliers.module';
+
+// Common & Core
+import { DatabaseModule } from './common/database.module';
+import { SeederModule } from './common/seeder.module';
+import { CorrelationMiddleware } from './common/middleware/correlation.middleware';
+import { RequestContextService } from './common/context/request-context.service';
+import { AuthGuard } from './auth/auth.guard';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter'; // Imported your catch-all filter
+
+// Modules
 import { UsersModule } from './users/users.module';
 import { ClientsModule } from './clients/clients.module';
 import { AuthModule } from './auth/auth.module';
-import { DatabaseModule } from './common/database.module';
 import { RolesModule } from './roles/roles.module';
-import { PermissionModule } from './permissions/permission.module';
 import { BranchesModule } from './branches/branches.module';
-import { InventoriesModule } from './inventories/inventories.module';
 import { ProductsModule } from './products/products.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ProductItemModule } from './product_item/product_item.module';
-import { ProductItemInventoryModule } from './product_item_inventory/product_item_inventory.module';
 import { UnitsModule } from './units/units.module';
 import { CurrencyModule } from './currency/currency.module';
-import { PurchaseEntityModule } from './purchase_entity/purchase_entity.module';
-import { PurchaseRequestModule } from './purchase_request/purchase_request.module';
 import { StatusModule } from './status/status.module';
 import { VariationModule } from './variation/variation.module';
 import { VariationOptionModule } from './variation_option/variation_option.module';
@@ -26,58 +39,76 @@ import { OrderModule } from './order/order.module';
 import { CouponModule } from './coupon/coupon.module';
 import { ReturnModule } from './return/return.module';
 import { LoggingModule } from './logging/logging.module';
-import { ConfigModule } from '@nestjs/config';
 import { NotificationsModule } from './notifications/notifications.module';
-import { ReturnPurchaseModule } from './return_purchase/return_purchase.module';
-import { ReportsModule } from './reports/reports.module';
-import { SeederModule } from './common/seeder.module';
-import { AccountType } from './account_types/entities/account_type.entity';
-import { AccountTypesModule } from './account_types/account_types.module';
-import { AccountModule } from './accounts/account.module';
-import { TreasuryModule } from './treasury/treasury.module';
-import { TransactionModule } from './transaction/transaction.module';
+
+import { CartModule } from './cart/cart.module';
+import { AddressModule } from './address/address.module';
 
 @Module({
   imports: [
     ScheduleModule.forRoot(),
-    ConfigModule.forRoot({
-      isGlobal: true,
+    ConfigModule.forRoot({ isGlobal: true }),
+    MailerModule.forRoot({
+      transport: {
+        host: process.env.MAIL_HOST,
+        port: 587,
+        secure: false,
+        auth: {
+          user: process.env.MAIL_USER,
+          pass: process.env.MAIL_APP_PASSWORD,
+        },
+      },
+      defaults: {
+        from: '"Hadoota" <zrafat80@gmail.com>',
+      },
     }),
     DatabaseModule,
-    SuppliersModule,
+    SeederModule,
+
+    // App modules
+
     UsersModule,
     ClientsModule,
     AuthModule,
     RolesModule,
-    PermissionModule,
     BranchesModule,
-    InventoriesModule,
     ProductsModule,
     CategoriesModule,
-
     ProductItemModule,
-    ProductItemInventoryModule,
+
     UnitsModule,
     CurrencyModule,
-    PurchaseEntityModule,
-    PurchaseRequestModule,
+
     StatusModule,
     VariationModule,
     VariationOptionModule,
     OrderModule,
-    AccountTypesModule,
     CouponModule,
     ReturnModule,
     LoggingModule,
     NotificationsModule,
-    ReturnPurchaseModule,
-    ReportsModule,
-    SeederModule,
-    AccountModule,
-    TreasuryModule,
-    TransactionModule,
+
+    CartModule,
+    AddressModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    RequestContextService, // Provides the AsyncLocalStorage context
+    {
+      provide: APP_GUARD,
+      useClass: AuthGuard,
+    },
+    {
+      provide: APP_FILTER, // Registers the Global Filter with Dependency Injection
+      useClass: HttpExceptionFilter,
+    },
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(CorrelationMiddleware)
+      .forRoutes({ path: '*', method: RequestMethod.ALL });
+  }
+}

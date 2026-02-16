@@ -50,6 +50,6 @@ export class OrderItem {
   @JoinColumn({ name: 'productItemId' })
   productItem: ProductItem;
 
-  @OneToMany(() => ReturnItem, (returnItem) => returnItem.orderItem)
-  returnItems: ReturnItem;
+  // @OneToMany(() => ReturnItem, (returnItem) => returnItem.orderItem)
+  // returnItems: ReturnItem;
 }

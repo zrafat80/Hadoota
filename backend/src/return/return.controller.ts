@@ -1,46 +1,57 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   Param,
   Patch,
   Post,
-  Query,
+  Req,
+  ParseIntPipe,
 } from '@nestjs/common';
 import { ReturnService } from './return.service';
 import { CreateReturnDto } from './dto/create-return.dto';
-import { UpdateReturnDto } from './dto/update-return.dto';
-import { PaginationDto } from '../common/dtos/pagination.dto';
+import { UpdateReturnStatusDto } from './dto/update-return-status.dto';
+import { AdminOnly, NormalUser } from 'src/auth/auth.decorator';
 
-@Controller('return')
-export class ReturnsController {
+@AdminOnly()
+@Controller('returns')
+export class ReturnController {
   constructor(private readonly returnService: ReturnService) {}
 
-  @Post('create')
-  create(@Body() createReturnDto: CreateReturnDto) {
-    console.log('**Controller dto \n', createReturnDto); // debug
-
-    return this.returnService.create(createReturnDto);
+  // 1. POST /returns - Create a new return
+  @NormalUser()
+  @Post()
+  create(@Body() dto: CreateReturnDto, @Req() req) {
+    return this.returnService.create(dto, req.user.sub, req.user.branchId);
   }
 
-  @Get('find-all')
-  findAll(@Query() paginationDto: PaginationDto) {
-    return this.returnService.findAll(paginationDto);
+  // 2. GET /returns - Get all returns (Admin/Branch)
+  @Get()
+  findAll(@Req() req) {
+    return this.returnService.findAll(req.user.branchId);
   }
 
-  @Get('find-by-id/:id')
-  findOne(@Param('id') id: string) {
-    return this.returnService.findOne(+id);
+  // 3. GET /returns/me - Get returns for the current logged-in user
+  // This must be above any /:id routes to prevent "me" being treated as an ID
+  @NormalUser()
+  @Get('me')
+  findMyReturns(@Req() req) {
+    return this.returnService.findAllByUser(req.user.sub);
+  }
+  @AdminOnly()
+  @NormalUser()
+  @Get(':id')
+  async findOne(@Param('id', ParseIntPipe) id: number, @Req() req) {
+    return this.returnService.findOne(id, req.user.branchId);
   }
 
-  @Patch('update/:id')
-  update(@Param('id') id: string, @Body() updateReturnDto: UpdateReturnDto) {
-    return this.returnService.update(+id, updateReturnDto);
-  }
-
-  @Delete('delete/:id')
-  remove(@Param('id') id: string) {
-    return this.returnService.remove(+id);
+  // 4. PATCH /returns/:id/status - Update the status of a specific return
+  @Patch(':id/status')
+  updateStatus(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateReturnStatusDto,
+    @Req() req,
+  ) {
+    return this.returnService.updateStatus(id, dto.status, req.user.branchId);
   }
 }

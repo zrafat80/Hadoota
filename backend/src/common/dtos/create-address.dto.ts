@@ -1,4 +1,12 @@
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { PhoneModule } from '@faker-js/faker/.';
+import {
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsPhoneNumber,
+  IsString,
+} from 'class-validator';
+import { IsNull } from 'typeorm';
 
 export class CreateAddressDto {
   @IsNotEmpty()
@@ -20,4 +28,16 @@ export class CreateAddressDto {
   @IsOptional()
   @IsString()
   postalCode?: string;
+
+  @IsOptional()
+  @IsNumber()
+  longitude?: number;
+
+  @IsString()
+  @IsPhoneNumber('EG')
+  phone?: string;
+
+  @IsOptional()
+  @IsNumber()
+  latitude?: number;
 }

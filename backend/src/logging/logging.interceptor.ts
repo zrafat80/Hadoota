@@ -7,20 +7,28 @@ import {
 import { Observable, tap } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { DatabaseLoggerService } from './database-logger.service';
+import { RequestContextService } from '../common/context/request-context.service'; // Import this
 import { Request } from 'express';
 import { Log } from './log.entity';
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
-  constructor(private readonly logger: DatabaseLoggerService) {}
+  constructor(
+    private readonly logger: DatabaseLoggerService,
+    private readonly requestContext: RequestContextService, // Inject here
+  ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const ctx = context.switchToHttp();
     const request = ctx.getRequest<Request>();
     const startTime = Date.now();
 
+    // Get the ID from our new service
+    const correlationId = this.requestContext.getCorrelationId();
+
     const log = new Log();
     log.packetType = 'request';
+    log.correlationId = correlationId; // Assign it
     log.userId = request['user']?.sub || null;
     log.ipAddress = request.ip;
     log.userAgent = request.headers['user-agent'];
@@ -28,11 +36,8 @@ export class LoggingInterceptor implements NestInterceptor {
     log.endpoint = request.originalUrl;
     log.method = request.method;
 
-    // this.logger.log(log); // Log the request
-
     return next.handle().pipe(
       tap(() => {
-        // Log successful request
         log.packetType = 'response';
         log.responseTime = Date.now() - startTime;
         this.logger.log(log);
@@ -44,7 +49,7 @@ export class LoggingInterceptor implements NestInterceptor {
         log.errorMessage = error.message;
         this.logger.error(log);
 
-        throw error; // Rethrow after logging
+        throw error;
       }),
     );
   }

@@ -38,19 +38,6 @@ export class BranchesService
       where: { id },
       relations: {
         users: true,
-        inventories: true,
-        purchaseRequests: true,
-      },
-      select: {
-        // users: {
-        //   id: true,
-        // },
-        inventories: {
-          id: true,
-        },
-        purchaseRequests: {
-          id: true,
-        },
       },
     });
 
@@ -58,13 +45,8 @@ export class BranchesService
 
     const userIds = branch.users.map((user) => user.id);
     delete branch.users;
-    const inventoryIds = branch.inventories.map((inventory) => inventory.id);
-    delete branch.inventories;
-    const purchaseRequestIds = branch.purchaseRequests.map(
-      (purchaseRequest) => purchaseRequest.id,
-    );
-    delete branch.purchaseRequests;
-    return { ...branch, userIds, inventoryIds, purchaseRequestIds };
+
+    return { ...branch, userIds };
   }
 
   async create(createBranchDto: CreateBranchDto) {

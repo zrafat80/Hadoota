@@ -4,7 +4,9 @@ import {
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
+  DeleteDateColumn,
 } from 'typeorm';
+import { Exclude, Expose } from 'class-transformer';
 import { Branch } from '../../branches/entities/branch.entity'; // Assuming you have a Branch entity
 
 @Entity()
@@ -16,11 +18,7 @@ export class Category {
   name: string;
 
   // Arabic name
-  @Column({
-    type: 'varchar',
-    nullable: true,
-    default: 'اسم فئة المنتج',
-  })
+  @Column()
   nameAr: string;
 
   @Column({ nullable: true })
@@ -29,6 +27,9 @@ export class Category {
   // Arabic description
   @Column({ type: 'text', nullable: true })
   descriptionAr: string;
+
+  @DeleteDateColumn()
+  deletedAt: Date;
 
   @Column()
   branchId: number; // Directly store the branchId in Category

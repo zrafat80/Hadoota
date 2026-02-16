@@ -12,7 +12,7 @@ export class PaginationDto {
   @Type(() => Number)
   @IsPositive()
   @Min(1)
-  limit?: number = 10;
+  limit?: number = 1000;
 }
 
 export interface PaginatedResult {

@@ -1,6 +1,4 @@
 import { Order } from 'src/order/entities/order.entity';
-import { PurchaseRequest } from 'src/purchase_request/entities/purchase_request.entity';
-import { ReturnPurchase } from 'src/return_purchase/entities/return_purchase.entity';
 import {
   Column,
   DeleteDateColumn,
@@ -40,9 +38,6 @@ export class Status {
   })
   descriptionAr: string;
 
-  @OneToMany(() => PurchaseRequest, (purchaseRequest) => purchaseRequest.status)
-  purchaseRequests: PurchaseRequest[];
-
   // @OneToMany(() => Return, (returns) => returns.status)
   // returns: Return[];
 
@@ -51,8 +46,4 @@ export class Status {
 
   @OneToMany(() => Order, (order) => order.status)
   orders: Order[];
-
-  // Relation with ReturnPurchase
-  @OneToMany(() => ReturnPurchase, (returnPurchases) => returnPurchases.status)
-  returnPurchases: ReturnPurchase[];
 }

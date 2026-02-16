@@ -20,11 +20,13 @@ import { UpdateProductItemDto } from './dto/update-product_item.dto';
 import { UpdateDamagedDto } from './dto/update-damaged.dto';
 import { UpdateExpiredDto } from './dto/update-expired.dto';
 import { PaginationDto } from '../common/dtos/pagination.dto';
-
+import { AdminOnly, Public } from 'src/auth/auth.decorator';
+import { Admin } from 'typeorm';
+@Public()
 @Controller('product-item')
 export class ProductItemsController {
   constructor(private readonly productItemService: ProductItemService) {}
-
+  @AdminOnly()
   @Post()
   create(@Body() createProductItemDto: CreateProductItemDto) {
     return this.productItemService.create(createProductItemDto);
@@ -35,39 +37,6 @@ export class ProductItemsController {
     return await this.productItemService.findAll(paginationDto);
   }
 
-  @Get('/search')
-  async searchByName(
-    @Query('name') name: string,
-    @Query() paginationDto: PaginationDto,
-  ) {
-    return await this.productItemService.searchByName(name, paginationDto);
-  }
-
-  @Get('/damaged')
-  getDamaged() {
-    return this.productItemService.getDamaged();
-  }
-
-  @Post('/check-expired')
-  @HttpCode(200)
-  checkExpiredProducts() {
-    return this.productItemService.checkExpiredProducts();
-  }
-
-  @Patch('/mark-expired')
-  markProductsAsExpired(@Body() updateExpiredDto: UpdateExpiredDto) {
-    return this.productItemService.markProductsAsExpired(updateExpiredDto);
-  }
-
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.productItemService.findOne(+id);
-  }
-
-  @Patch('/add-damaged')
-  updateDamaged(@Body() updateDamagedDto: UpdateDamagedDto) {
-    return this.productItemService.updateDamaged(updateDamagedDto);
-  }
   @Patch(':id/upload-image')
   @UseInterceptors(FileInterceptor('file'))
   async uploadMainImage(
@@ -85,6 +54,12 @@ export class ProductItemsController {
   ) {
     return this.productItemService.uploadImages(+id, files);
   }
+  @Public()
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.productItemService.findOne(+id);
+  }
+  @AdminOnly()
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -92,7 +67,7 @@ export class ProductItemsController {
   ) {
     return this.productItemService.update(+id, updateProductItemDto);
   }
-
+  @AdminOnly()
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.productItemService.remove(+id);

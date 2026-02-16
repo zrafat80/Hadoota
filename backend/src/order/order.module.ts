@@ -12,16 +12,14 @@ import { productItemProviders } from 'src/product_item/product_item.providers';
 import { orderItemProviders } from 'src/order/order_item.providers';
 import { ProductItemModule } from 'src/product_item/product_item.module';
 import { statusProviders } from 'src/status/status.providers';
-import { productItemInventoryProviders } from 'src/product_item_inventory/product_item_inventory.providers';
-import { ProductItemInventoryModule } from 'src/product_item_inventory/product_item_inventory.module';
 import { PdfService } from '../common/pdf/pdf.service';
-import { inventoriesProviders } from 'src/inventories/inventories.providers';
 import { DatabaseLoggerService } from 'src/logging/database-logger.service';
 import { logRepositoryProvider } from 'src/logging/log.repository';
+import { addressProviders } from 'src/common/address.providers';
 
 @Module({
-  imports: [DatabaseModule, ProductItemModule, ProductItemInventoryModule],
-  controllers: [OrdersController],
+  imports: [DatabaseModule, ProductItemModule],
+  controllers: [OrdersController], // <-- Add this
   providers: [
     OrderService,
     ...orderProviders,
@@ -31,13 +29,13 @@ import { logRepositoryProvider } from 'src/logging/log.repository';
     ...couponProviders,
     ...currencyProviders,
     ...productItemProviders,
+    ...addressProviders,
     ...orderItemProviders,
     ...statusProviders,
-    ...productItemInventoryProviders,
-    ...inventoriesProviders,
     PdfService,
     DatabaseLoggerService,
     logRepositoryProvider,
   ],
 })
 export class OrderModule {}
+

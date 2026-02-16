@@ -19,9 +19,9 @@ export class CreateProductDto {
   @IsString()
   nameAr?: string;
 
-  @IsNotEmpty()
-  @IsNumber()
-  branchId: number; // Foreign key for branch
+  // @IsNotEmpty()
+  // @IsNumber()
+  // branchId: number; // Foreign key for branch
 
   @IsOptional() // Optional because not all products might have a brand
   @IsString()
@@ -35,9 +35,9 @@ export class CreateProductDto {
   @IsBoolean()
   isActive?: boolean = true; // Whether the product is active (optional, default is true)
 
-  @IsNotEmpty()
-  @IsNumber()
-  unitId: number; // Foreign key for unit
+  // @IsNotEmpty()
+  // @IsNumber()
+  // unitId: number; // Foreign key for unit
 
   @IsNotEmpty()
   @IsNumber()

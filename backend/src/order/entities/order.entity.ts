@@ -1,3 +1,5 @@
+// src/orders/entities/order.entity.ts
+
 import {
   BeforeInsert,
   BeforeUpdate,
@@ -11,13 +13,13 @@ import {
 } from 'typeorm';
 import { Branch } from '../../branches/entities/branch.entity';
 import { User } from 'src/users/entities/user.entity';
-import { Client } from 'src/clients/entities/client.entity';
 import { Coupon } from 'src/coupon/entities/coupon.entity';
 import { Currency } from 'src/currency/entities/currency.entity';
 import { OrderItem } from 'src/order/entities/order_item.entity';
 import { Status } from 'src/status/entities/status.entity';
-import { Inventory } from 'src/inventories/entities/inventory.entity';
 import { Return } from 'src/return/entities/return.entity';
+import { Address } from 'src/common/entities/address.entity';
+import { ORDER_CONSTANTS } from '../orders.constants';
 
 @Entity()
 export class Order {
@@ -27,60 +29,35 @@ export class Order {
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   date: Date;
 
-  @Column({ type: 'float', default: 0.0, nullable: false })
+  @Column({ type: 'float', default: 0.0 })
   totalPrice: number = 0;
+
+  @Column({ type: 'float', default: 0.0 })
+  balanceUsed: number = 0;
 
   @DeleteDateColumn()
   deletedAt: Date;
 
-  //----------------
-
   @Column()
-  branchId: number; // Foreign key for branch
+  branchId: number;
 
   @ManyToOne(() => Branch)
   @JoinColumn({ name: 'branchId' })
   branch: Branch;
 
-  //----------------
-
   @Column()
-  inventoryId: number; // Foreign key for inventory
-
-  @ManyToOne(() => Inventory)
-  @JoinColumn({ name: 'inventoryId' })
-  inventory: Inventory;
-
-  //----------------
-
-  @Column()
-  userId: number; // Foreign key for user
+  userId: number;
 
   @ManyToOne(() => User)
   @JoinColumn({ name: 'userId' })
   user: User;
 
-  //----------------
-
-  @Column()
-  clientId: number; // Foreign key for client
-
-  @ManyToOne(() => Client)
-  @JoinColumn({ name: 'clientId' })
-  client: Client;
-
-  //----------------
-
   @Column()
   statusId: number;
 
-  @ManyToOne(() => Status, (status) => status.orders, {
-    nullable: false,
-  })
+  @ManyToOne(() => Status, (status) => status.orders)
   @JoinColumn({ name: 'statusId' })
   status: Status;
-
-  //----------------
 
   @Column({ nullable: true })
   couponId: number;
@@ -89,36 +66,49 @@ export class Order {
   @JoinColumn({ name: 'couponId' })
   coupon: Coupon;
 
-  //----------------
-
   @Column()
-  currencyId: number; // Foreign key for currency
+  currencyId: number;
 
   @ManyToOne(() => Currency)
   @JoinColumn({ name: 'currencyId' })
   currency: Currency;
 
-  //-----------------
+  @Column({ nullable: true })
+  deliveryAddressId: number;
+
+  @ManyToOne(() => Address)
+  @JoinColumn({ name: 'deliveryAddressId' })
+  deliveryAddress: Address;
 
   @OneToMany(() => OrderItem, (orderItem) => orderItem.order)
   items: OrderItem[];
 
-  @OneToMany(() => Return, (returnParam: Return) => returnParam.order)
+  @OneToMany(() => Return, (ret: Return) => ret.order)
   returns: Return[];
 
   @BeforeInsert()
   @BeforeUpdate()
   calculateTotalPrice() {
+    // PROTECTION: If items aren't loaded, don't touch the price (prevents resetting to 0)
+    if (!this.items || this.items.length === 0) return;
+
     const subtotal = this.items.reduce((total, item) => {
-      return total + item.unitPrice * item.numberOfItems;
+      return total + (item.unitPrice || 0) * item.numberOfItems;
     }, 0);
 
-    // Apply coupon discount if available
+    let amountAfterCoupon = subtotal;
     if (this.coupon) {
-      const discount = (subtotal * this.coupon.discountPercentage) / 100;
-      this.totalPrice = Math.max(0, subtotal - discount);
+      const discount = (subtotal * this.coupon.discountPercentage) / ORDER_CONSTANTS.FINANCE.PERCENTAGE_DIVISOR;
+      amountAfterCoupon = Math.max(ORDER_CONSTANTS.FINANCE.MIN_PRICE, subtotal - discount);
+    }
+
+    if (this.user && this.user.balance > 0) {
+      this.balanceUsed = Math.min(this.user.balance, amountAfterCoupon);
+      this.totalPrice = amountAfterCoupon - this.balanceUsed;
+      this.user.balance -= this.balanceUsed;
     } else {
-      this.totalPrice = subtotal;
+      this.balanceUsed = 0;
+      this.totalPrice = amountAfterCoupon;
     }
   }
 }

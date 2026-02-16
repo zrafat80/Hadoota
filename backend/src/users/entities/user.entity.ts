@@ -12,7 +12,6 @@ import {
 import { Address } from '../../common/entities/address.entity';
 import { Role } from '../../roles/entities/role.entity';
 import { Branch } from '../../branches/entities/branch.entity';
-import { PurchaseRequest } from 'src/purchase_request/entities/purchase_request.entity';
 
 @Entity('users')
 export class User {
@@ -43,6 +42,11 @@ export class User {
   @Column({ type: 'varchar', nullable: true, unique: true })
   phone: string;
 
+  // --- NEW BALANCE COLUMN ---
+  @Column({ type: 'float', default: 0.0 })
+  balance: number;
+  // --------------------------
+
   @Column({ type: 'boolean', default: true })
   isActive: boolean;
 
@@ -52,16 +56,8 @@ export class User {
   @DeleteDateColumn()
   deletedAt: Date;
 
-  @Column({ nullable: true })
-  addressId: number;
-
-  @ManyToOne(() => Address, {
-    eager: false,
-    cascade: true,
-    nullable: true,
-  })
-  @JoinColumn({ name: 'addressId' })
-  address: Address;
+  @OneToMany(() => Address, (address) => address.user)
+  addresses: Address[];
 
   roleIds: number[];
 
@@ -83,9 +79,4 @@ export class User {
   })
   @JoinColumn({ name: 'branchId' })
   branch: Branch;
-
-  purchaseRequestIds: number[];
-
-  @OneToMany(() => PurchaseRequest, (purchaseRequests) => purchaseRequests.user)
-  purchaseRequests: PurchaseRequest[];
 }

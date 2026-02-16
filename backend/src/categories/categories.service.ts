@@ -12,6 +12,8 @@ import { UpdateCategoryDto } from './dto/update-category.dto';
 import { PaginatedResult, PaginationDto } from '../common/dtos/pagination.dto';
 import { BaseService } from '../common/services/base.service';
 
+const MAIN_BRANCH_ID = 1;
+
 @Injectable()
 export class CategoriesService extends BaseService<Category> {
   constructor(
@@ -24,20 +26,19 @@ export class CategoriesService extends BaseService<Category> {
   }
 
   async create(createCategoryDto: CreateCategoryDto, userBranchId: number) {
-    if (userBranchId !== createCategoryDto.branchId) {
-      throw new ConflictException(
-        'Can not create a category outside your branch',
-      );
-    }
+    // if (userBranchId !== createCategoryDto.branchId) {
+    //   throw new ConflictException(
+    //     'Can not create a category outside your branch',
+    //   );
+    // }
 
     // Check if the branchId exists in the Branch table
-    const branch = await this.branchRepository.findOne({
-      where: { id: createCategoryDto.branchId },
+    const branch = await this.branchRepository.findOneBy({
+      id: MAIN_BRANCH_ID,
     });
-    if (!branch) {
-      throw new NotFoundException('Branch not found.');
-    }
-
+    if (!branch) throw new NotFoundException('Branch not found');
+    console.log(createCategoryDto);
+    (createCategoryDto as any).branchId = MAIN_BRANCH_ID;
     return await this.categoryRepository.save(createCategoryDto);
   }
 
@@ -85,11 +86,11 @@ export class CategoriesService extends BaseService<Category> {
       'Category not found',
     );
 
-    if (userBranchId !== category.branch.id) {
-      throw new ConflictException(
-        'Can not delete a category outside your branch',
-      );
-    }
+    // if (userBranchId !== category.branch.id) {
+    //   throw new ConflictException(
+    //     'Can not delete a category outside your branch',
+    //   );
+    // }
 
     await this.categoryRepository.softRemove(category);
     return category;

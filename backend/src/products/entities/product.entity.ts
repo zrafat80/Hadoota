@@ -49,8 +49,8 @@ export class Product {
   @Column({ default: true })
   isActive: boolean;
 
-  @Column()
-  unitId: number;
+  // @Column()
+  // unitId: number;
 
   @ManyToOne(() => Unit)
   @JoinColumn({ name: 'unitId' })

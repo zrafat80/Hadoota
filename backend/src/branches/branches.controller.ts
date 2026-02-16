@@ -11,7 +11,8 @@ import { BranchesService } from './branches.service';
 import { Branch } from './entities/branch.entity';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { PaginationDto } from '../common/dtos/pagination.dto';
-
+import { AdminOnly, Public } from 'src/auth/auth.decorator';
+@AdminOnly()
 @Controller('branches')
 export class BranchesController {
   constructor(private readonly branchesService: BranchesService) {}
@@ -25,7 +26,7 @@ export class BranchesController {
   findOne(@Param('id') id: number) {
     return this.branchesService.findOne(id);
   }
-
+  @Public()
   @Post()
   create(@Body() createBranchDto: CreateBranchDto) {
     return this.branchesService.create(createBranchDto);

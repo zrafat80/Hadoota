@@ -13,9 +13,9 @@ export class CreateProductItemDto {
   @IsString()
   barcode: string; // Barcode of the product item
 
-  @IsNotEmpty()
-  @IsNumber()
-  cost: number; // Cost price of the product item
+  // @IsNotEmpty()
+  // @IsNumber()
+  // cost: number; // Cost price of the product item
 
   @IsNotEmpty()
   @IsNumber()
@@ -39,12 +39,16 @@ export class CreateProductItemDto {
   @IsNumber()
   productId: number;
 
+  @IsNotEmpty()
+  @IsNumber()
+  quantity: number;
+
   // Add this to specify multiple variation options for the product item
   @IsArray()
   @IsOptional()
   variationOptions?: CreateVariationOptionDto[]; // Array of variation options to associate with this product item
 
-  @IsOptional()
-  @IsDateString()
-  expiryDate?: Date;
+  // @IsOptional()
+  // @IsDateString()
+  // expiryDate?: Date;
 }

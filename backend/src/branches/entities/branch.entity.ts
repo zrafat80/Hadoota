@@ -9,9 +9,6 @@ import {
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 import { Address } from '../../common/entities/address.entity';
-import { Inventory } from '../../inventories/entities/inventory.entity';
-import { PurchaseRequest } from 'src/purchase_request/entities/purchase_request.entity';
-import { Supplier } from '../../suppliers/entities/supplier.entity';
 
 @Entity('branches')
 export class Branch {
@@ -55,16 +52,4 @@ export class Branch {
 
   @OneToMany(() => User, (user) => user.branch)
   users: User[];
-
-  @OneToMany(() => Inventory, (inventory) => inventory.branch)
-  inventories: Inventory[];
-
-  @OneToMany(
-    () => PurchaseRequest,
-    (purchaseRequests) => purchaseRequests.branch,
-  )
-  purchaseRequests: PurchaseRequest[];
-
-  @OneToMany(() => Supplier, (supplier) => supplier.branch)
-  suppliers: Supplier[];
 }

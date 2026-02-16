@@ -13,13 +13,14 @@ export class RolesSeeder {
   ) {}
 
   async seed() {
-    // Create default Admin role
+    /** -------------------------
+     *  ADMIN ROLE - full access
+     * ------------------------- */
     const adminRoleExists = await this.roleRepository.findOne({
       where: { name: 'Admin' },
     });
 
     if (!adminRoleExists) {
-      // Get all permissions
       const allPermissions = await this.permissionRepository.find();
 
       const adminRole = this.roleRepository.create({
@@ -35,37 +36,56 @@ export class RolesSeeder {
       console.log('Admin role created with all permissions');
     }
 
-    // Create default Reader role
-    const readerRoleExists = await this.roleRepository.findOne({
-      where: { name: 'Reader' },
+    /** -------------------------
+     *  NORMAL USER ROLE - read-only
+     * ------------------------- */
+    const normalUserRoleExists = await this.roleRepository.findOne({
+      where: { name: 'NormalUser' },
     });
 
-    if (!readerRoleExists) {
-      // Get read-only permissions
+    if (!normalUserRoleExists) {
+      // Get all read permissions (like find/get)
       const readPermissions = await this.permissionRepository
         .createQueryBuilder('permission')
-        .where('permission.name LIKE :pattern', { pattern: '%find%' })
+        .where(
+          'permission.name LIKE :find OR permission.name LIKE :get OR permission.name = :myReturns',
+          {
+            find: '%find%',
+            get: '%get%',
+            myReturns: 'OrdersController:findMyReturns', // explicitly add this
+          },
+        )
         .getMany();
 
-      const readerRole = this.roleRepository.create({
-        name: 'Reader',
-        nameAr: 'قارئ',
+      // Also explicitly include StatusController:findAll to fix 403
+      const statusPermission = await this.permissionRepository.findOne({
+        where: { name: 'StatusController:findAll' },
+      });
+      if (statusPermission) {
+        readPermissions.push(statusPermission);
+      }
+
+      const normalUserRole = this.roleRepository.create({
+        name: 'NormalUser',
+        nameAr: 'مستخدم عادي',
         description: 'Basic user with read access',
-        descriptionAr: 'مستخدم أساسي مع صلاحيات قراءة محدودة',
+        descriptionAr: 'مستخدم أساسي مع صلاحيات قراءة',
         isActive: true,
         permissions: readPermissions,
       });
 
-      await this.roleRepository.save(readerRole);
-      console.log('Reader role created with read permissions');
+      await this.roleRepository.save(normalUserRole);
+      console.log('NormalUser role created with read permissions');
     }
 
-    // Create default Reporter role
-    const reporterRole = await this.roleRepository.findOne({
+    /** -------------------------
+     *  REPORTER ROLE - reports access
+     * ------------------------- */
+    const reporterRoleExists = await this.roleRepository.findOne({
       where: { name: 'Reporter' },
     });
-    if (!reporterRole) {
-      // Get read and create permissions
+
+    if (!reporterRoleExists) {
       const reportPermissions = await this.permissionRepository
         .createQueryBuilder('permission')
         .where('permission.name LIKE :pattern', {
@@ -76,8 +96,8 @@ export class RolesSeeder {
       const reporterRole = this.roleRepository.create({
         name: 'Reporter',
         nameAr: 'مراسل',
-        description: 'User with read and create access',
-        descriptionAr: 'مستخدم مع صلاحيات قراءة وإنشاء',
+        description: 'User with read and report access',
+        descriptionAr: 'مستخدم مع صلاحيات قراءة وإنشاء تقارير',
         isActive: true,
         permissions: reportPermissions,
       });

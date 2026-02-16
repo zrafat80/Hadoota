@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { UserSignInDto } from './dto/user-sign-in.dto';
-import { Public } from './auth.guard';
+import { Public } from './auth.decorator';
 
 @Controller('auth')
 export class AuthController {
@@ -32,7 +32,7 @@ export class AuthController {
       message: 'Check your email for the password reset link.',
     };
   }
-
+  @Public()
   @Post('reset-password')
   async resetPassword(
     @Query('token') token: string,

@@ -2,6 +2,7 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity()
 @Index(['timestamp', 'userId'])
+@Index(['correlationId']) // Good for searching logs by specific request
 export class Log {
   @PrimaryGeneratedColumn()
   id: number;
@@ -11,6 +12,9 @@ export class Log {
 
   @Column()
   level: string;
+
+  @Column({ nullable: true }) // Allow null if not in a request context
+  correlationId: string;
 
   @Column({ default: 'unknown' })
   packetType: string;

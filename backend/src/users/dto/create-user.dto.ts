@@ -36,7 +36,7 @@ export class CreateUserDto {
 
   @IsString()
   @IsOptional()
-  @IsPhoneNumber()
+  @IsPhoneNumber('EG')
   phone?: string;
 
   @IsBoolean()
@@ -50,18 +50,5 @@ export class CreateUserDto {
   @IsBoolean()
   @IsOptional()
   isDeleted?: boolean;
-
-  @IsOptional()
-  @IsArray()
-  @IsInt({ each: true })
-  roleIds?: number[];
-
-  @IsNotEmpty()
-  @IsInt()
-  branchId: number;
-
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => CreateAddressDto)
-  address?: CreateAddressDto;
+ 
 }

@@ -1,29 +1,25 @@
 import {
   ConflictException,
-  HttpException,
-  HttpStatus,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { CreateOrderDto } from './dto/create-order.dto';
-import { UpdateOrderDto } from './dto/update-order.dto';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Order } from './entities/order.entity';
 import { Client } from 'src/clients/entities/client.entity';
 import { Branch } from '../branches/entities/branch.entity';
 import { User } from '../users/entities/user.entity';
 import { Currency } from '../currency/entities/currency.entity';
-import { ProductItemInventoryService } from '../product_item_inventory/product_item_inventory.service';
 import { OrderItem } from './entities/order_item.entity';
 import { ProductItem } from 'src/product_item/entities/product_item.entity';
-import { CreateOrderItemDto } from './dto/create-order_item.dto';
-import { ProductItemToInventory } from 'src/product_item_inventory/entities/product_item_inventory.entity';
 import { Status } from 'src/status/entities/status.entity';
 import { Coupon } from 'src/coupon/entities/coupon.entity';
-import { Inventory } from 'src/inventories/entities/inventory.entity';
 import { PaginatedResult, PaginationDto } from '../common/dtos/pagination.dto';
 import { BaseService } from 'src/common/services/base.service';
+import { Address } from 'src/common/entities/address.entity';
+import { ORDER_CONSTANTS, ORDER_MESSAGES } from './orders.constants';
 
 @Injectable()
 export class OrderService extends BaseService<Order> {
@@ -46,134 +42,138 @@ export class OrderService extends BaseService<Order> {
     private productItemRepo: Repository<ProductItem>,
     @Inject('STATUS_REPOSITORY')
     private statusRepo: Repository<Status>,
-    @Inject('PRODUCT_ITEM_INVENTORY_REPOSITORY')
-    private productItemInventoryRepo: Repository<ProductItemToInventory>,
-    @Inject('INVENTORY_REPOSITORY')
-    private inventoryRepo: Repository<Inventory>,
-    private readonly productItemInventoryService: ProductItemInventoryService,
+    @Inject('ADDRESS_REPOSITORY')
+    private addressRepo: Repository<Address>,
   ) {
     super(orderRepo);
   }
 
+  // 1. Create Order
   async create(
     createOrderDto: CreateOrderDto,
-    tokenPayload: { id: any; branchId: any },
+    tokenPayload: { sub: number; branchId: number },
   ) {
-    const newOrder = new Order();
-    newOrder.user = await this.userRepo.findOneBy({ id: tokenPayload.id });
-    newOrder.branch = await this.branchRepo.findOneBy({
-      id: tokenPayload.branchId,
-    });
-    newOrder.date = createOrderDto.date || new Date();
-
-    // Verify the existence of the inventory
-    const inventory = await this.inventoryRepo.findOne({
-      where: { id: createOrderDto.inventoryId },
-    });
-    if (!inventory) {
-      throw new NotFoundException('There is NO inventory with that id !!');
-    }
-    newOrder.inventory = inventory;
-
-    // Verify the existence of the client
-    const client = await this.clientRepo.findOne({
-      where: { id: createOrderDto.clientId },
-    });
-    if (!client) {
-      throw new NotFoundException('There is NO client with that id !!');
-    }
-    newOrder.client = client;
-
-    // Verify the existence of the status
-    newOrder.status = await this.statusRepo.findOneBy({
-      name: 'order_pending',
-    });
-
-    // Verify the existence of the currency
-    const currency = await this.currencyRepo.findOne({
-      where: { id: createOrderDto.currencyId },
-    });
-    if (!currency) {
-      throw new NotFoundException('There is NO currency with that id !!');
-    }
-    newOrder.currency = currency;
-
-    // Verify the existence of the coupon if provided
-    if (createOrderDto.couponId) {
-      const coupon = await this.couponRepo.findOne({
-        where: { id: createOrderDto.couponId },
-      });
-      if (!coupon) {
-        throw new NotFoundException('There is NO coupon with that id !!');
-      }
-      newOrder.coupon = coupon;
-    }
-
-    // Merge duplicate order items
-    const _orderItems = createOrderDto.items;
-    const uniqueOrderItems = _orderItems.reduce((merged, item) => {
-      const existingItem = merged.find(
-        (i) => i.productItemId === item.productItemId,
+    const itemMap = new Map<number, number>();
+    for (const item of createOrderDto.items) {
+      itemMap.set(
+        item.productItemId,
+        (itemMap.get(item.productItemId) || 0) + item.numberOfItems,
       );
-      if (existingItem) existingItem.numberOfItems += item.numberOfItems;
-      else merged.push(item);
+    }
+    const uniqueProductIds = Array.from(itemMap.keys());
 
-      return merged;
-    }, [] as CreateOrderItemDto[]);
+    const [user, branch, address, currency, status, coupon, products] =
+      await Promise.all([
+        this.userRepo.findOneBy({ id: tokenPayload.sub }),
+        this.branchRepo.findOneBy({ id: tokenPayload.branchId }),
+        this.addressRepo.findOne({
+          where: { id: createOrderDto.addressId },
+          relations: ['user'],
+        }),
+        this.currencyRepo.findOneBy({ id: createOrderDto.currencyId }),
+        this.statusRepo.findOneBy({ name: ORDER_CONSTANTS.STATUS.PENDING }),
+        createOrderDto.couponId
+          ? this.couponRepo.findOneBy({ id: createOrderDto.couponId })
+          : Promise.resolve(null),
+        this.productItemRepo.findBy({ id: In(uniqueProductIds) }),
+      ]);
 
-    const orderItems = [];
-    for (const item of uniqueOrderItems) {
-      const orderItem = this.orderItemRepo.create(item);
-      const productItem = await this.productItemRepo.findOneBy({
-        id: item.productItemId,
-      });
-      if (!productItem) {
-        throw new NotFoundException(
-          `There is NO product item with id ${item.productItemId}`,
-        );
-      }
-      orderItem.productItem = productItem;
+    if (!user) throw new NotFoundException(ORDER_MESSAGES.ERROR.USER_NOT_FOUND);
+    if (!branch)
+      throw new NotFoundException(ORDER_MESSAGES.ERROR.BRANCH_NOT_FOUND);
+    if (!currency)
+      throw new NotFoundException(ORDER_MESSAGES.ERROR.CURRENCY_NOT_FOUND);
+    if (!address || address.user.id !== user.id)
+      throw new ForbiddenException(ORDER_MESSAGES.ERROR.ADDRESS_ERROR);
+    if (createOrderDto.couponId && (!coupon || !coupon.isActive))
+      throw new ConflictException(ORDER_MESSAGES.ERROR.COUPON_ERROR);
+    if (products.length !== uniqueProductIds.length)
+      throw new ConflictException(ORDER_MESSAGES.ERROR.PRODUCTS_MISSING);
 
-      const productItemInv = await this.productItemInventoryRepo.findOneBy({
-        productItemId: orderItem.productItemId,
-        inventoryId: newOrder.inventoryId,
-      });
+    const orderItems: OrderItem[] = [];
+    const productUpdates: ProductItem[] = [];
+    const productEntityMap = new Map(products.map((p) => [p.id, p]));
 
-      // make the price and name of the same item equal in both of order_item and product_item
-      orderItem.unitPrice = productItem.price;
-      orderItem.name = productItem.name;
-
-      // validating the number of items in the order and stock
-      if (orderItem.numberOfItems > productItemInv.numberOfValid) {
+    for (const [pId, qty] of itemMap.entries()) {
+      const productItem = productEntityMap.get(pId);
+      if (productItem.quantity < qty) {
         throw new ConflictException(
-          `There are NO enough items of ${productItem.name} in this stock at the moment`,
+          ORDER_MESSAGES.ERROR.STOCK_ERROR(productItem.name),
         );
       }
 
-      // calculate the total price for one order item
-      orderItem.totalPrice = orderItem.unitPrice * orderItem.numberOfItems;
+      productItem.quantity -= qty;
+      productUpdates.push(productItem);
 
-      // calculate the total amount of the order
+      const orderItem = this.orderItemRepo.create({
+        productItem,
+        numberOfItems: qty,
+        unitPrice: productItem.price,
+        name: productItem.name,
+        totalPrice: productItem.price * qty,
+      });
       orderItems.push(orderItem);
     }
 
-    // Save the items and the order in the database in one transaction
-    await this.orderRepo.manager.transaction(
-      async (transactionalEntityManager) => {
-        // Save order items first
-        for (const orderItem of orderItems) {
-          await transactionalEntityManager.save(OrderItem, orderItem);
-        }
+    const newOrder = new Order();
+    newOrder.user = user;
+    newOrder.branch = branch;
+    newOrder.status = status;
+    newOrder.currency = currency;
+    newOrder.deliveryAddress = address;
+    newOrder.coupon = coupon;
+    newOrder.date = createOrderDto.date || new Date();
+    newOrder.items = orderItems;
 
-        // Then save the order with the items
-        newOrder.items = orderItems;
-        return await transactionalEntityManager.save(Order, newOrder);
-      },
-    );
+    await this.orderRepo.manager.transaction(async (em) => {
+      await em.save(Order, newOrder);
+      await em.save(User, user);
+      orderItems.forEach((oi) => (oi.order = newOrder));
+      await em.save(OrderItem, orderItems);
+      await em.save(ProductItem, productUpdates);
+    });
 
-    return newOrder;
+    return {
+      id: newOrder.id,
+      totalPrice: newOrder.totalPrice,
+      balanceUsed: newOrder.balanceUsed,
+      remainingWalletBalance: user.balance,
+      items: orderItems.map((i) => ({ name: i.name, qty: i.numberOfItems })),
+    };
   }
 
+  // 2. Cancel Order
+  async cancelOrder(id: number, userBranchId: number) {
+    const order = await this.orderRepo.findOne({
+      where: { id, branchId: userBranchId },
+      relations: ['items', 'status', 'user', 'items.productItem'],
+    });
+
+    if (!order)
+      throw new NotFoundException(ORDER_MESSAGES.ERROR.ORDER_NOT_FOUND);
+    if (order.status.name !== ORDER_CONSTANTS.STATUS.PENDING)
+      throw new ConflictException(ORDER_MESSAGES.ERROR.CANNOT_CANCEL);
+
+    order.status = await this.statusRepo.findOneBy({
+      name: ORDER_CONSTANTS.STATUS.CANCELLED,
+    });
+
+    await this.orderRepo.manager.transaction(async (em) => {
+      for (const orderItem of order.items) {
+        orderItem.productItem.quantity += orderItem.numberOfItems;
+        await em.save(ProductItem, orderItem.productItem);
+      }
+      if (order.balanceUsed > 0 && order.user) {
+        order.user.balance += order.balanceUsed;
+        await em.save(User, order.user);
+      }
+      await em.save(Order, order);
+    });
+
+    return order;
+  }
+
+  // 3. Find All (Paginated)
   async findAll(
     paginationDto: PaginationDto,
     branchId: number,
@@ -181,266 +181,110 @@ export class OrderService extends BaseService<Order> {
     return await super.findAll(paginationDto, branchId);
   }
 
-  async findOne(id: number, branchId: number, relations?: string[]) {
-    return await super.findOne(id, branchId, relations);
-  }
-
-  async update(id: number, updateOrderDto: UpdateOrderDto) {
-    const order = await this.orderRepo.findOne({
-      where: { id },
-      relations: ['items', 'status', 'coupon'],
+  // 4. Find All By User (RESTORED)
+  async findAllByUser(userId: number, relations?: string[]) {
+    return this.orderRepo.find({
+      where: { userId },
+      relations,
+      order: { id: 'DESC' },
     });
-
-    if (!order) {
-      throw new NotFoundException('Order not found!');
-    }
-
-    // verify the order status is pending
-    if (order.status.name !== 'order_pending') {
-      throw new ConflictException('Order status must be pending to update it');
-    }
-
-    if (updateOrderDto.couponId) {
-      // Verify the existence of the coupon
-      const coupon = await this.couponRepo.findOne({
-        where: { id: updateOrderDto.couponId },
-      });
-      if (!coupon) {
-        throw new NotFoundException('There is NO coupon with that id !!');
-      }
-      order.coupon = coupon;
-    }
-
-    if (updateOrderDto.currencyId > 0) {
-      // Verify the existence of the currency
-      const currency = await this.currencyRepo.findOne({
-        where: { id: updateOrderDto.currencyId },
-      });
-      if (!currency) {
-        throw new NotFoundException('There is NO currency with that id !!');
-      }
-      order.currencyId = updateOrderDto.currencyId;
-    }
-
-    const newOrderItems = [];
-    for (let c = 0; c < updateOrderDto.items.length; ++c) {
-      const item = new OrderItem();
-      item.numberOfItems = updateOrderDto.items[c].numberOfItems;
-      item.productItemId = updateOrderDto.items[c].productItemId;
-
-      const productItem = await this.productItemRepo.findOneBy({
-        id: item.productItemId,
-      });
-
-      const productItemInv = await this.productItemInventoryRepo.findOneBy({
-        productItemId: item.productItemId,
-        inventoryId: order.inventoryId,
-      });
-
-      let flag: boolean = false;
-      item.unitPrice = productItem.price;
-      item.name = productItem.name;
-
-      // This loop determines whether if the productItemId of the orderItem coming
-      // in updateOrderDto exists or not in the items of order
-      for (let i = 0; i < order.items.length; ++i) {
-        if (item.productItemId === order.items[i].productItemId) {
-          // merge the new order item with the old one as they share the same product item id
-          if (item.numberOfItems > order.items[i].numberOfItems) {
-            // in case of more items are needed
-
-            const difference: number =
-              item.numberOfItems - order.items[i].numberOfItems;
-            if (difference > productItemInv.numberOfValid) {
-              throw new ConflictException(
-                `There are NO enough items of ${productItem.name} in the stock`,
-              );
-            }
-
-            order.items[i].numberOfItems += difference;
-            order.items[i].totalPrice += difference * order.items[i].unitPrice;
-          } else if (item.numberOfItems <= order.items[i].numberOfItems) {
-            // in case of some items are returned
-            const difference =
-              order.items[i].numberOfItems - item.numberOfItems;
-
-            order.items[i].numberOfItems -= difference;
-            order.items[i].totalPrice -= difference * order.items[i].unitPrice;
-          }
-          flag = true;
-          break;
-        }
-      }
-      if (!flag) {
-        // Add the new order item that doesn't exist in the old items array of order
-        const orderItem = this.orderItemRepo.create(item);
-        orderItem.productItem = productItem;
-
-        // make the price and name of the same item equal in both of order_item and product_item
-        orderItem.unitPrice = productItem.price;
-        orderItem.name = productItem.name;
-
-        // validating the number of items in the order and stock
-        if (orderItem.numberOfItems > productItemInv.numberOfValid) {
-          throw new ConflictException(
-            `There are NO enough items of ${productItem.name} in the stock`,
-          );
-        }
-
-        await this.orderItemRepo.save(orderItem);
-        newOrderItems.push(orderItem);
-      }
-    }
-
-    for (const orderItem of order.items) {
-      await this.orderItemRepo.save(orderItem);
-    }
-
-    for (const orderItem of newOrderItems) {
-      order.items.push(orderItem);
-    }
-
-    Object.assign(updateOrderDto, order);
-    try {
-      return await this.orderRepo.save(updateOrderDto);
-    } catch (error) {
-      throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
-    }
   }
 
+  // 5. Find One (Admin or Owner)
+  async findOneForUserOrAdmin(
+    orderId: number,
+    user: { sub: number; branchId: number; roleIds: number[] },
+  ) {
+    const isAdmin = user.roleIds?.includes(ORDER_CONSTANTS.ADMIN_ROLE_ID);
+
+    const query = this.orderRepo
+      .createQueryBuilder('order')
+      .leftJoinAndSelect('order.items', 'items')
+      .leftJoinAndSelect('items.productItem', 'productItem')
+      .leftJoinAndSelect('order.deliveryAddress', 'address')
+      .where('order.id = :orderId', { orderId })
+      .andWhere('order.branchId = :branchId', { branchId: user.branchId });
+
+    if (!isAdmin)
+      query.andWhere('order.userId = :userId', { userId: user.sub });
+
+    query.select([
+      'order.id',
+      'order.totalPrice',
+      'order.balanceUsed',
+      'order.date',
+      'items.id',
+      'items.name',
+      'items.numberOfItems',
+      'items.unitPrice',
+      'items.totalPrice',
+      'items.productItemId',
+      'productItem.id',
+      'productItem.name',
+      'productItem.nameAr',
+      'productItem.productId',
+      'productItem.mainPhoto',
+      'productItem.price',
+      'productItem.quantity',
+      'address.id',
+      'address.street',
+      'address.city',
+      'address.phone',
+      'address.country',
+    ]);
+
+    const order = await query.getOne();
+    if (!order)
+      throw new NotFoundException(ORDER_MESSAGES.ERROR.ORDER_NOT_FOUND);
+    return order;
+  }
+
+  // 6. Remove Order
   async remove(id: number, userBranchId: number) {
     const order = await this.orderRepo.findOne({
       where: { id, branchId: userBranchId },
       relations: ['items', 'status'],
     });
-    if (!order) {
-      throw new NotFoundException('Order not found in your branch!');
+    if (!order)
+      throw new NotFoundException(ORDER_MESSAGES.ERROR.ORDER_NOT_FOUND);
+
+    const closableStatuses = [
+      ORDER_CONSTANTS.STATUS.COMPLETED,
+      ORDER_CONSTANTS.STATUS.CANCELLED,
+    ] as string[];
+    if (!closableStatuses.includes(order.status.name)) {
+      throw new ConflictException(ORDER_MESSAGES.ERROR.DELETE_CLOSED_ONLY);
     }
 
-    // ensure status is completed or canceled
-    if (
-      order.status.name !== 'order_completed' &&
-      order.status.name !== 'order_cancelled'
-    ) {
-      throw new ConflictException(
-        'Order status must be completed or cancelled to delete it',
-      );
-    }
-
-    await this.orderRepo.manager.transaction(
-      async (transactionalEntityManager) => {
-        for (const orderItem of order.items) {
-          await transactionalEntityManager.softRemove(OrderItem, orderItem);
-        }
-        await transactionalEntityManager.softRemove(Order, order);
-      },
-    );
-
+    await this.orderRepo.manager.transaction(async (em) => {
+      for (const item of order.items) await em.softRemove(OrderItem, item);
+      await em.softRemove(Order, order);
+    });
     return order;
   }
 
-  async applyOrderFromInventory(id: number, userBranchId: number) {
+  // 7. Update Status
+  async updateOrderStatus(
+    orderId: number,
+    newStatusName: string,
+    branchId: number,
+  ) {
     const order = await this.orderRepo.findOne({
-      where: { id, branchId: userBranchId },
-      relations: ['items', 'status'],
-    });
-    if (!order) {
-      throw new NotFoundException('Order not found in your branch!');
-    }
-
-    if (order.status.name !== 'order_pending') {
-      throw new ConflictException(
-        'Order status must be pending to apply it from inventory',
-      );
-    }
-    // validating the number of items in the order and stock
-    for (const orderItem of order.items) {
-      const productItemInv = await this.productItemInventoryRepo.findOneBy({
-        productItemId: orderItem.productItemId,
-        inventoryId: order.inventoryId,
-      });
-
-      if (orderItem.numberOfItems > productItemInv.numberOfValid) {
-        throw new ConflictException(
-          `There are NO enough items of ${orderItem.name} in this stock at the moment`,
-        );
-      }
-    }
-
-    // Apply all inventory updates in a single transaction
-    await this.orderRepo.manager.transaction(
-      async (transactionalEntityManager) => {
-        // First, validate all order items have sufficient inventory
-        const inventoryUpdates = [];
-
-        for (const orderItem of order.items) {
-          const productItemInv = await transactionalEntityManager.findOneBy(
-            ProductItemToInventory,
-            {
-              productItemId: orderItem.productItemId,
-              inventoryId: order.inventoryId,
-            },
-          );
-
-          if (!productItemInv) {
-            throw new NotFoundException(
-              `Product item ID ${orderItem.productItemId} not found in inventory ID ${order.inventoryId}`,
-            );
-          }
-
-          // validating the number of items in the order and stock
-          if (orderItem.numberOfItems > productItemInv.numberOfValid) {
-            throw new ConflictException(
-              `There are NO enough items of ${orderItem.productItem.name} in this stock at the moment`,
-            );
-          }
-
-          // Prepare the inventory update
-          inventoryUpdates.push({
-            entity: productItemInv,
-            newNumberOfValid:
-              productItemInv.numberOfValid - orderItem.numberOfItems,
-          });
-        }
-
-        // Apply all inventory updates
-        for (const update of inventoryUpdates) {
-          await this.productItemInventoryService.update(update.entity.id, {
-            numberOfValid: update.newNumberOfValid,
-          });
-        }
-
-        // Update the order status to 'order_completed'
-        const completedStatus = await transactionalEntityManager.findOneBy(
-          Status,
-          {
-            name: 'order_completed',
-          },
-        );
-        if (completedStatus) {
-          order.status = completedStatus;
-          await transactionalEntityManager.save(Order, order);
-        }
-      },
-    );
-  }
-
-  async cancelOrder(id: number, userBranchId: number) {
-    const order = await this.orderRepo.findOne({
-      where: { id, branchId: userBranchId },
+      where: { id: orderId, branchId },
       relations: ['status'],
     });
-    if (!order) {
-      throw new NotFoundException('Order not found in your branch!');
-    }
+    if (!order)
+      throw new NotFoundException(ORDER_MESSAGES.ERROR.ORDER_NOT_FOUND);
 
-    // ensure status is pending
-    if (order.status.name !== 'order_pending') {
-      throw new ConflictException('Order status must be pending to cancel it');
-    }
+    const closedStatuses = [
+      ORDER_CONSTANTS.STATUS.COMPLETED,
+      ORDER_CONSTANTS.STATUS.CANCELLED,
+    ] as string[];
+    if (closedStatuses.includes(order.status.name))
+      throw new ConflictException(ORDER_MESSAGES.ERROR.ORDER_CLOSED);
 
-    // Update order status to cancelled
-    order.status = await this.statusRepo.findOneBy({ name: 'order_cancelled' });
+    const newStatus = await this.statusRepo.findOneBy({ name: newStatusName });
+    order.status = newStatus;
     return this.orderRepo.save(order);
   }
 }

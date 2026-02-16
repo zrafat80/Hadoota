@@ -10,7 +10,8 @@ import {
 import { VariationService } from './variation.service';
 import { CreateVariationDto } from './dto/create-variation.dto';
 import { UpdateVariationDto } from './dto/update-variation.dto';
-
+import { AdminOnly, NormalUser } from 'src/auth/auth.decorator';
+@AdminOnly()
 @Controller('variation')
 export class VariationController {
   constructor(private readonly variationService: VariationService) {}
@@ -24,7 +25,7 @@ export class VariationController {
   findAll() {
     return this.variationService.findAll();
   }
-
+  @NormalUser()
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.variationService.findOne(+id);

@@ -82,11 +82,7 @@ export class CurrencyService implements OnModuleInit {
       throw new NotFoundException('Currency not found.');
     }
 
-    const purchaseRequestIds = currency.purchaseRequests.map(
-      (purchaseRequest) => purchaseRequest.id,
-    );
-    delete currency.purchaseRequests;
-    return { ...currency, purchaseRequestIds };
+    return { ...currency };
   }
 
   // Update a currency by its ID

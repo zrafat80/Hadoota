@@ -12,7 +12,7 @@ import { RolesService } from './roles.service';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { PaginationDto } from '../common/dtos/pagination.dto';
-
+import { Public } from 'src/auth/auth.decorator';
 @Controller('roles')
 export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
@@ -26,7 +26,7 @@ export class RolesController {
   findOneById(@Param('id') id: string) {
     return this.rolesService.findOneByCondition({ id: +id });
   }
-
+  @Public()
   @Post()
   async create(@Body() createRoleDto: CreateRoleDto) {
     return await this.rolesService.create(createRoleDto);

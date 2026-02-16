@@ -10,7 +10,6 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Product } from '../../products/entities/product.entity';
-import { ProductItemToInventory } from '../../product_item_inventory/entities/product_item_inventory.entity';
 import { VariationOption } from 'src/variation_option/entities/variation_option.entity'; // Assuming a VariationOption entity exists
 import { OrderItem } from 'src/order/entities/order_item.entity';
 
@@ -22,8 +21,8 @@ export class ProductItem {
   @Column({ unique: true })
   barcode: string; // Barcode for the product item, now enforced as unique
 
-  @Column('decimal', { precision: 10, scale: 2 })
-  cost: number; // Cost price of the product item
+  // @Column('decimal', { precision: 10, scale: 2 })
+  // cost: number; // Cost price of the product item
 
   @Column('decimal', { precision: 10, scale: 2 })
   price: number; // Selling price of the product item
@@ -33,6 +32,9 @@ export class ProductItem {
 
   @Column({ type: 'int', default: 0 })
   totalNumberOfDamaged: number; // Number of damaged items in stock
+
+  @Column({ type: 'int', default: 0 })
+  quantity: number; // Number of damaged items in stock
 
   @Column()
   name: string; // Name of the product item (e.g., variant name)
@@ -48,8 +50,8 @@ export class ProductItem {
   @Column({ default: null })
   mainPhoto: string;
 
-  @Column({ type: 'date', nullable: true })
-  expiryDate: Date;
+  // @Column({ type: 'date', nullable: true })
+  // expiryDate: Date;
 
   @DeleteDateColumn()
   deletedAt: Date;
@@ -63,12 +65,6 @@ export class ProductItem {
 
   @Column('simple-array', { nullable: true })
   photos?: string[]; // Array of photo URLs (optional)
-
-  @OneToMany(
-    () => ProductItemToInventory,
-    (productItemToInventory) => productItemToInventory.productItem,
-  )
-  productItemToInventories: ProductItemToInventory[]; // One-to-many relationship with ProductItemInventory
 
   // Many-to-many relationship with VariationOption entity
   @ManyToMany(

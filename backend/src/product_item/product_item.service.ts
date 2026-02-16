@@ -7,23 +7,25 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { LessThanOrEqual, MoreThan, Repository } from 'typeorm';
+import { MoreThan, Repository } from 'typeorm';
 import { ProductItem } from './entities/product_item.entity';
 import { Product } from '../products/entities/product.entity';
 import { CreateProductItemDto } from './dto/create-product_item.dto';
 import { UpdateProductItemDto } from './dto/update-product_item.dto';
 import { UpdateDamagedDto } from './dto/update-damaged.dto';
 import { UpdateExpiredDto } from './dto/update-expired.dto';
-import { VariationOption } from 'src/variation_option/entities/variation_option.entity'; // Import the VariationOption entity
-import { Variation } from 'src/variation/entities/variation.entity'; // Import the Variation entity
+import { VariationOption } from 'src/variation_option/entities/variation_option.entity';
+import { Variation } from 'src/variation/entities/variation.entity';
 import { Currency } from 'src/currency/entities/currency.entity';
 import { Branch } from 'src/branches/entities/branch.entity';
 import { Category } from 'src/categories/entities/category.entity';
 import { Unit } from 'src/units/entities/unit.entity';
-import { ProductItemInventoryService } from 'src/product_item_inventory/product_item_inventory.service';
 import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
-import { ProductItemToInventory } from '../product_item_inventory/entities/product_item_inventory.entity';
 import { PaginatedResult, PaginationDto } from '../common/dtos/pagination.dto';
+import {
+  PRODUCT_ITEM_CONSTANTS,
+  PRODUCT_ITEM_MESSAGES,
+} from './product_item.constants';
 
 @Injectable()
 export class ProductItemService {
@@ -33,7 +35,7 @@ export class ProductItemService {
     @Inject('PRODUCT_REPOSITORY')
     private productRepository: Repository<Product>,
     @Inject('VARIATION_OPTION_REPOSITORY')
-    private variationOptionRepository: Repository<VariationOption>, // Inject the VariationOption repository
+    private variationOptionRepository: Repository<VariationOption>,
     @Inject('BRANCH_REPOSITORY')
     private branchRepository: Repository<Branch>,
     @Inject('CATEGORY_REPOSITORY')
@@ -42,10 +44,8 @@ export class ProductItemService {
     private unitRepository: Repository<Unit>,
     @Inject('CURRENCY_REPOSITORY')
     private currencyRepository: Repository<Currency>,
-    private productItemInventoryService: ProductItemInventoryService,
+
     private cloudinaryService: CloudinaryService,
-    @Inject('PRODUCT_ITEM_INVENTORY_REPOSITORY')
-    private productItemInventoryRepository: Repository<ProductItemToInventory>,
   ) {}
 
   async create(createProductItemDto: CreateProductItemDto) {
@@ -54,17 +54,16 @@ export class ProductItemService {
     });
 
     if (!product) {
-      throw new NotFoundException('Product not found.');
+      throw new NotFoundException(
+        PRODUCT_ITEM_MESSAGES.ERROR.PRODUCT_NOT_FOUND,
+      );
     }
 
-    // Create base product item entity
     const productItem = this.productItemRepository.create(createProductItemDto);
 
-    // Process everything in a transaction
     return this.productItemRepository.manager.transaction(
       async (transactionalEntityManager) => {
         try {
-          // Handle variation options
           if (createProductItemDto.variationOptions?.length) {
             const variationNames = [
               ...new Set(
@@ -109,7 +108,9 @@ export class ProductItemService {
                 const variation = allVariations.get(opt.variation.name);
                 if (!variation) {
                   throw new NotFoundException(
-                    `Variation ${opt.variation.name} not found`,
+                    PRODUCT_ITEM_MESSAGES.ERROR.VARIATION_NOT_FOUND(
+                      opt.variation.name,
+                    ),
                   );
                 }
                 return transactionalEntityManager
@@ -126,15 +127,19 @@ export class ProductItemService {
               .save(variationOptions);
           }
 
-          // Save product item
           const newProductItem =
             await transactionalEntityManager.save(productItem);
-
           return newProductItem;
         } catch (error) {
-          if (error.code === '23505' || error.code === 'ER_DUP_ENTRY') {
+          if (
+            PRODUCT_ITEM_CONSTANTS.ERROR_CODES.DUPLICATE_ENTRY.includes(
+              error.code,
+            )
+          ) {
             throw new ConflictException(
-              `Product item with barcode '${createProductItemDto.barcode}' already exists`,
+              PRODUCT_ITEM_MESSAGES.ERROR.DUPLICATE_BARCODE(
+                createProductItemDto.barcode,
+              ),
             );
           }
 
@@ -151,32 +156,35 @@ export class ProductItemService {
     const { page = 1, limit = 10 } = paginationDto;
     const skip = (page - 1) * limit;
 
-    const [productItems, total] = await this.productItemRepository.findAndCount(
-      {
-        skip,
-        take: limit,
-        relations: [
-          'variationOptions',
-          'variationOptions.variation',
-          'product',
-        ],
-      },
-    );
+    const query = this.productItemRepository
+      .createQueryBuilder('productItem')
+      .leftJoinAndSelect('productItem.product', 'product')
+      .leftJoinAndSelect('productItem.variationOptions', 'variationOptions')
+      .leftJoinAndSelect('variationOptions.variation', 'variation')
+      .select([
+        'productItem',
+        'product.id',
+        'product.name',
+        'product.nameAr',
+        'variationOptions.id',
+        'variationOptions.value',
+        'variation.id',
+        'variation.name',
+        'variation.nameAr',
+      ])
+      .skip(skip)
+      .take(limit);
 
+    const [productItems, total] = await query.getManyAndCount();
     const totalPages = Math.ceil(total / limit);
 
-    const returnedProductItems = [];
-    productItems.forEach((productItem) => {
-      delete productItem.product.id;
-      delete productItem.product.name;
-      delete productItem.product.nameAr;
-      const productDate = productItem.product;
-      delete productItem.product;
-      returnedProductItems.push({ ...productItem, ...productDate });
+    const data = productItems.map((item) => {
+      const { product, ...itemData } = item;
+      return { ...itemData, ...product };
     });
 
     return {
-      data: returnedProductItems,
+      data,
       pagination: {
         page,
         limit,
@@ -193,19 +201,20 @@ export class ProductItemService {
     paginationDto: PaginationDto,
   ): Promise<PaginatedResult> {
     if (!searchName || searchName.trim() === '') {
-      throw new BadRequestException('Search name is required');
+      throw new BadRequestException(
+        PRODUCT_ITEM_MESSAGES.ERROR.SEARCH_REQUIRED,
+      );
     }
 
     const { page = 1, limit = 10 } = paginationDto;
     const skip = (page - 1) * limit;
 
-    // Create query builder for complex search
     const queryBuilder = this.productItemRepository
       .createQueryBuilder('productItem')
       .leftJoinAndSelect('productItem.variationOptions', 'variationOptions')
       .leftJoinAndSelect('variationOptions.variation', 'variation')
       .leftJoinAndSelect('productItem.product', 'product')
-      .where('productItem.deletedAt IS NULL') // Exclude soft deleted items
+      .where('productItem.deletedAt IS NULL')
       .andWhere(
         '(LOWER(productItem.name) LIKE LOWER(:searchName) OR ' +
           'LOWER(productItem.nameAr) LIKE LOWER(:searchName) OR ' +
@@ -217,21 +226,15 @@ export class ProductItemService {
       .take(limit);
 
     const [productItems, total] = await queryBuilder.getManyAndCount();
-
     const totalPages = Math.ceil(total / limit);
 
-    const returnedProductItems = [];
-    productItems.forEach((productItem) => {
-      delete productItem.product.id;
-      delete productItem.product.name;
-      delete productItem.product.nameAr;
-      const productDate = productItem.product;
-      delete productItem.product;
-      returnedProductItems.push({ ...productItem, ...productDate });
+    const data = productItems.map((item) => {
+      const { product, ...itemData } = item;
+      return { ...itemData, name: product.name, nameAr: product.nameAr };
     });
 
     return {
-      data: returnedProductItems,
+      data,
       pagination: {
         page,
         limit,
@@ -246,21 +249,16 @@ export class ProductItemService {
   async findOne(id: number) {
     const productItem = await this.findProductItemByCondition(
       { id },
-      'Product item not found',
+      PRODUCT_ITEM_MESSAGES.ERROR.ITEM_NOT_FOUND,
     );
-    delete productItem.product.id;
-    delete productItem.product.name;
-    delete productItem.product.nameAr;
-    const productDate = productItem.product;
-    delete productItem.product;
-    return { ...productItem, ...productDate };
+    const { product, ...itemData } = productItem;
+    return { ...itemData, ...product };
   }
 
   async update(id: number, updateProductItemDto: UpdateProductItemDto) {
-    // Retrieve the product item by ID
     const productItem = await this.findProductItemByCondition(
       { id },
-      'Product item not found',
+      PRODUCT_ITEM_MESSAGES.ERROR.ITEM_NOT_FOUND,
     );
 
     if (updateProductItemDto.productId) {
@@ -268,12 +266,13 @@ export class ProductItemService {
         where: { id: updateProductItemDto.productId },
       });
       if (!product) {
-        throw new NotFoundException('Product not found.');
+        throw new NotFoundException(
+          PRODUCT_ITEM_MESSAGES.ERROR.PRODUCT_NOT_FOUND,
+        );
       }
-      productItem.product = product; // possible?
+      productItem.product = product;
     }
 
-    // Handle variation options - Keep existing ones & add new ones
     if (updateProductItemDto.variationOptions) {
       const existingVariationOptions = productItem.variationOptions || [];
 
@@ -285,7 +284,6 @@ export class ProductItemService {
             .where('variation.name = :name', { name: optionDto.variation.name })
             .getOne();
 
-          // ✅ If Variation doesn't exist, create it
           if (!variation) {
             variation = this.variationOptionRepository.manager
               .getRepository(Variation)
@@ -296,7 +294,6 @@ export class ProductItemService {
               .save(variation);
           }
 
-          // Check if this variation option already exists
           let variationOption = existingVariationOptions.find(
             (vo) =>
               vo.variation.id === variation.id && vo.value === optionDto.value,
@@ -319,17 +316,11 @@ export class ProductItemService {
       productItem.variationOptions = updatedVariationOptions;
     }
 
-    // Handle other fields update
     delete updateProductItemDto.variationOptions;
-
-    // Ensure the provided fields are updated correctly
     Object.assign(productItem, updateProductItemDto);
 
-    // Save the updated product item
     try {
-      const updatedProductItem =
-        await this.productItemRepository.save(productItem);
-      return updatedProductItem;
+      return await this.productItemRepository.save(productItem);
     } catch (err) {
       throw new HttpException(
         err.message,
@@ -341,7 +332,7 @@ export class ProductItemService {
   async remove(id: number) {
     const productItem = await this.findProductItemByCondition(
       { id },
-      'Product item not found',
+      PRODUCT_ITEM_MESSAGES.ERROR.ITEM_NOT_FOUND,
     );
     await this.productItemRepository.softDelete({ id });
     return productItem;
@@ -353,7 +344,7 @@ export class ProductItemService {
   ) {
     const productItem = await this.productItemRepository.findOne({
       where: condition,
-      relations: ['variationOptions', 'variationOptions.variation', 'product'], //
+      relations: ['variationOptions', 'variationOptions.variation', 'product'],
     });
     if (!productItem) {
       throw new NotFoundException(errorMessage);
@@ -361,68 +352,21 @@ export class ProductItemService {
     return productItem;
   }
 
-  async updateDamaged(updateDamagedDto: UpdateDamagedDto) {
-    const piis = [];
-    for (const item of updateDamagedDto.items) {
-      const { productItemId, inventoryId, numberOfDamaged } = item;
-
-      // Validate inputs
-      if (!productItemId || isNaN(productItemId)) {
-        throw new BadRequestException('Invalid productItemId.');
-      }
-
-      if (!inventoryId || isNaN(inventoryId)) {
-        throw new BadRequestException('Invalid inventoryId.');
-      }
-
-      if (!numberOfDamaged || isNaN(numberOfDamaged)) {
-        throw new BadRequestException('Invalid totalNumberOfDamaged.');
-      }
-
-      // Find the product item by ID
-      const pii = await this.productItemInventoryService.findOneByFK(
-        productItemId,
-        inventoryId,
-      );
-      if (!pii) {
-        throw new NotFoundException(
-          `Product item with ID ${productItemId} not found in inventory ${inventoryId}.`,
-        );
-      }
-
-      // Update the number_of_damaged
-      await this.productItemInventoryService.update(pii.id, {
-        numberOfDamaged: pii.numberOfDamaged + numberOfDamaged,
-        numberOfValid: pii.numberOfValid - numberOfDamaged,
-      });
-      piis.push(await this.productItemInventoryService.findOne(pii.id));
-    }
-    return piis;
-  }
-
-  async getDamaged() {
-    // Query all product items where number_of_damaged is greater than 0
-    const damagedItems = await this.productItemRepository.find({
-      where: { totalNumberOfDamaged: MoreThan(0) }, // Filter by number_of_damaged > 0
-    });
-    return damagedItems;
-  }
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async uploadImage(id: number, file: Express.Multer.File, field: 'main') {
     const productItem = await this.findProductItemByCondition(
       { id },
-      'Product item not found.',
+      PRODUCT_ITEM_MESSAGES.ERROR.ITEM_NOT_FOUND,
     );
 
     const imageUrl = await this.cloudinaryService.uploadImage(file.buffer);
-
     productItem.mainPhoto = imageUrl;
     return await this.productItemRepository.save(productItem);
   }
+
   async uploadImages(id: number, files: Express.Multer.File[]) {
     const productItem = await this.findProductItemByCondition(
       { id },
-      'Product item not found.',
+      PRODUCT_ITEM_MESSAGES.ERROR.ITEM_NOT_FOUND,
     );
 
     const imageUrls = await Promise.all(
@@ -431,87 +375,5 @@ export class ProductItemService {
 
     productItem.photos = imageUrls;
     return await this.productItemRepository.save(productItem);
-  }
-
-  async checkExpiredProducts() {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    // Find all product items with expiry date less than or equal to today
-    const expiredProducts = await this.productItemRepository.find({
-      where: {
-        expiryDate: LessThanOrEqual(today),
-      },
-      relations: ['productItemToInventories'],
-    });
-
-    if (!expiredProducts.length) {
-      return { message: 'No expired products found' };
-    }
-
-    const results = [];
-
-    // Update each expired product's inventory
-    for (const product of expiredProducts) {
-      for (const inventory of product.productItemToInventories) {
-        if (inventory.numberOfValid > 0) {
-          // Only process inventories with valid items
-          const updateResult = await this.markProductsAsExpired({
-            productItemId: product.id,
-            inventoryId: inventory.inventoryId,
-            quantity: inventory.numberOfValid, // Move all valid items to damaged
-          });
-
-          results.push({
-            productName: product.name,
-            inventoryId: inventory.inventoryId,
-            expiredQuantity: inventory.numberOfValid,
-            result: updateResult,
-          });
-        }
-      }
-    }
-
-    return {
-      message: `${results.length} product inventories updated due to expiration`,
-      details: results,
-    };
-  }
-
-  async markProductsAsExpired(updateExpiredDto: UpdateExpiredDto) {
-    const { productItemId, inventoryId, quantity } = updateExpiredDto;
-
-    // Find the pii record
-    let pii = await this.productItemInventoryRepository.findOne({
-      where: {
-        productItemId,
-        inventoryId,
-      },
-    });
-
-    if (!pii) {
-      throw new NotFoundException(
-        `No inventory record found for product item ${productItemId} in inventory ${inventoryId}`,
-      );
-    }
-
-    // Calculate how many items to mark as expired
-    const itemsToExpire = quantity
-      ? Math.min(quantity, pii.numberOfValid)
-      : pii.numberOfValid;
-
-    if (itemsToExpire <= 0) {
-      return { message: 'No valid items to mark as expired' };
-    }
-
-    pii = await this.productItemInventoryService.update(pii.id, {
-      numberOfDamaged: pii.numberOfDamaged + itemsToExpire,
-      numberOfValid: pii.numberOfValid - itemsToExpire,
-    });
-
-    return {
-      message: `${itemsToExpire} items marked as expired`,
-      inventoryRecord: pii,
-    };
   }
 }

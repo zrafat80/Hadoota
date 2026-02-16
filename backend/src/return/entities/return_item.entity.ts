@@ -1,35 +1,36 @@
-import { OrderItem } from 'src/order/entities/order_item.entity';
-import { Return } from 'src/return/entities/return.entity';
 import {
   Column,
-  DeleteDateColumn,
   Entity,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { Return } from './return.entity';
+import { OrderItem } from 'src/order/entities/order_item.entity';
 
-@Entity('return_items')
+@Entity()
 export class ReturnItem {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ type: 'varchar', nullable: false })
-  name: string;
+  @Column()
+  quantity: number;
 
-  @Column({ type: 'int', nullable: false })
-  numberOfItems: number;
+  // ----------------
 
-  @ManyToOne(() => OrderItem, (orderItem) => orderItem.returnItems, {
-    nullable: false,
-    eager: true,
-  })
-  @JoinColumn()
-  orderItem: OrderItem;
+  @Column()
+  returnId: number;
 
-  @ManyToOne(() => Return, (returnParam) => returnParam.returnItems)
+  @ManyToOne(() => Return, (ret) => ret.items)
+  @JoinColumn({ name: 'returnId' })
   return: Return;
 
-  @DeleteDateColumn()
-  deletedAt?: Date;
+  // ----------------
+
+  @Column()
+  orderItemId: number;
+
+  @ManyToOne(() => OrderItem, { eager: true })
+  @JoinColumn({ name: 'orderItemId' })
+  orderItem: OrderItem;
 }

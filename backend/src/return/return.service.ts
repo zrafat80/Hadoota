@@ -1,350 +1,265 @@
 import {
   ConflictException,
-  HttpException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CreateReturnDto } from './dto/create-return.dto';
-import { UpdateReturnDto } from './dto/update-return.dto';
-import { Return } from './entities/return.entity';
-import { CreateReturnItemDto } from 'src/return/dto/create-return_item.dto';
 import { Repository } from 'typeorm';
-import { OrderItem } from 'src/order/entities/order_item.entity';
-import { ReturnItem } from 'src/return/entities/return_item.entity';
-import { ReturnItemService } from 'src/return/return_item.service';
+import { Return } from './entities/return.entity';
+import { ReturnItem } from './entities/return_item.entity';
+import { CreateReturnDto } from './dto/create-return.dto';
 import { Order } from 'src/order/entities/order.entity';
+import { OrderItem } from 'src/order/entities/order_item.entity';
+import { ProductItem } from 'src/product_item/entities/product_item.entity';
 import { Status } from 'src/status/entities/status.entity';
-import { ProductItemToInventory } from 'src/product_item_inventory/entities/product_item_inventory.entity';
-import { ProductItemInventoryService } from 'src/product_item_inventory/product_item_inventory.service';
-import { UpdateProductItemInventoryDto } from 'src/product_item_inventory/dto/update-product_item_inventory.dto';
-import { PaginationDto } from '../common/dtos/pagination.dto';
+import { User } from 'src/users/entities/user.entity';
+import { RETURN_CONSTANTS, RETURN_MESSAGES } from './return.constants';
 
 @Injectable()
 export class ReturnService {
   constructor(
-    private returnItemService: ReturnItemService,
-    private productItemInvService: ProductItemInventoryService,
-
     @Inject('RETURN_REPOSITORY')
-    private returnRepository: Repository<Return>,
-    @Inject('ORDER_ITEM_REPOSITORY')
-    private orderItemRepository: Repository<OrderItem>,
+    private returnRepo: Repository<Return>,
+
+    @Inject('RETURN_ITEM_REPOSITORY')
+    private returnItemRepo: Repository<ReturnItem>,
+
     @Inject('ORDER_REPOSITORY')
-    private orderRepository: Repository<Order>,
+    private orderRepo: Repository<Order>,
+
+    @Inject('ORDER_ITEM_REPOSITORY')
+    private orderItemRepo: Repository<OrderItem>,
+
+    @Inject('PRODUCT_ITEM_REPOSITORY')
+    private productItemRepo: Repository<ProductItem>,
+
     @Inject('STATUS_REPOSITORY')
-    private statusRepository: Repository<Status>,
-    @Inject('PRODUCT_ITEM_INVENTORY_REPOSITORY')
-    private productItemInvRepository: Repository<ProductItemToInventory>,
+    private statusRepo: Repository<Status>,
+
+    @Inject('USER_REPOSITORY')
+    private userRepo: Repository<User>,
   ) {}
 
-  /// Utility Functions ///
-  uniqueDtos(dtos: CreateReturnItemDto[]) {
-    // Returns the unique dtos
-    // By merging the number of items for dtos with the same order item id
+  // ================= CREATE RETURN =================
+  async create(dto: CreateReturnDto, userId: number, branchId: number) {
+    const order = await this.orderRepo.findOne({
+      where: { id: dto.orderId, branchId },
+      relations: ['items', 'status'],
+    });
 
-    return dtos.reduce((visited, item) => {
-      const existingItem = visited.find(
-        (visitedItem) => visitedItem.orderItemId === item.orderItemId,
+    if (!order) throw new NotFoundException(RETURN_MESSAGES.ERROR.ORDER_NOT_FOUND);
+
+    if (order.status.name !== RETURN_CONSTANTS.STATUS.ORDER_COMPLETED) {
+      throw new ConflictException(RETURN_MESSAGES.ERROR.ONLY_COMPLETED_ORDER);
+    }
+
+    const status = await this.statusRepo.findOneBy({
+      name: RETURN_CONSTANTS.STATUS.REQUESTED,
+    });
+
+    const newReturn = this.returnRepo.create({
+      order,
+      userId,
+      reason: dto.reason,
+      status,
+    });
+
+    const items: ReturnItem[] = [];
+
+    for (const i of dto.items) {
+      const orderItem = order.items.find((oi) => oi.id === i.orderItemId);
+
+      if (!orderItem) {
+        throw new ConflictException(RETURN_MESSAGES.ERROR.NOT_BELONG_TO_ORDER);
+      }
+
+      const openReturnItem = await this.returnItemRepo
+        .createQueryBuilder('ri')
+        .innerJoin('ri.return', 'r')
+        .innerJoin('r.status', 's')
+        .where('ri.orderItemId = :orderItemId', {
+          orderItemId: orderItem.id,
+        })
+        .andWhere('s.name IN (:...statuses)', {
+          statuses: [
+            RETURN_CONSTANTS.STATUS.REQUESTED,
+            RETURN_CONSTANTS.STATUS.APPROVED,
+          ],
+        })
+        .getOne();
+
+      if (openReturnItem) {
+        throw new ConflictException(RETURN_MESSAGES.ERROR.ACTIVE_REQUEST_EXISTS);
+      }
+
+      const remaining = orderItem.numberOfItems - orderItem.numberOfReturned;
+
+      if (i.quantity > remaining) {
+        throw new ConflictException(RETURN_MESSAGES.ERROR.QTY_EXCEEDS);
+      }
+
+      items.push(
+        this.returnItemRepo.create({
+          orderItem,
+          quantity: i.quantity,
+        }),
       );
-      if (existingItem) {
-        existingItem.numberOfItems += item.numberOfItems;
-      } else {
-        visited.push(item);
-      }
+    }
 
-      return visited;
-    }, [] as CreateReturnItemDto[]);
+    newReturn.items = items;
+    return this.returnRepo.save(newReturn);
   }
 
-  validateAllOrderItemIds(dtos: CreateReturnItemDto[]): boolean {
-    // Returns true if all order item ids are valid
-    return dtos.every((item) =>
-      this.orderItemRepository.findOneBy({ id: item.orderItemId }),
-    );
-  }
-
-  /// CRUD Functions ///
-
-  async create(createReturnDto: CreateReturnDto) {
-    const newReturn = new Return();
-
-    newReturn.date = createReturnDto.date || new Date();
-    if (createReturnDto.reason) {
-      newReturn.reason = createReturnDto.reason;
-    }
-    if (createReturnDto.reasonAr) {
-      newReturn.reasonAr = createReturnDto.reasonAr;
-    }
-
-    // Handle the order //
-    const order = await this.orderRepository.findOneBy({
-      id: createReturnDto.orderId,
-    });
-    if (!order) {
-      throw new NotFoundException({
-        message: `No order with ID of (${createReturnDto.orderId})!`,
-      });
-    }
-    newReturn.order = order; // will be used also to handle PII
-
-    // Handle return items //
-    const returnItemDtos = createReturnDto.returnItemDtos;
-
-    // Ensure that all order item ids are valid
-    if (!this.validateAllOrderItemIds(returnItemDtos)) {
-      throw new NotFoundException({
-        message: `One or more order item ids are invalid!`,
-      });
-    }
-
-    // Ensure that the return items are unique based on the order item id
-    const uniqueReturnItemsDtos = this.uniqueDtos(returnItemDtos);
-
-    // Update the quantity of the product items
-    const productItemsInvBuffer: ProductItemToInventory[] = [];
-    for (const itemDto of uniqueReturnItemsDtos) {
-      const orderItem = await this.orderItemRepository.findOneBy({
-        id: itemDto.orderItemId,
-      });
-
-      if (
-        itemDto.numberOfItems >
-        orderItem.numberOfItems - orderItem.numberOfReturned
-      ) {
-        throw new ConflictException({
-          message: `The number of items to return is greater than the number of items in the order!`,
-        });
-      }
-
-      const productItemInv = await this.productItemInvRepository.findOneBy({
-        productItemId: orderItem.productItemId,
-        inventoryId: order.inventoryId,
-      });
-      if (!productItemInv)
-        throw new NotFoundException(
-          `No product item of id ${orderItem.productItemId} in the inventory ${order.inventoryId}!`,
-        );
-      productItemInv.numberOfValid += itemDto.numberOfItems; // inventory quantity
-
-      productItemsInvBuffer.push(productItemInv);
-    }
-
-    // Save the product items
-    for (const productItemInv of productItemsInvBuffer) {
-      const updateDto = new UpdateProductItemInventoryDto();
-      updateDto.numberOfValid = productItemInv.numberOfValid;
-      await this.productItemInvService.update(productItemInv.id, updateDto);
-    }
-
-    const returnItems: ReturnItem[] = [];
-    for (const itemDto of uniqueReturnItemsDtos) {
-      const returnItem = await this.returnItemService.create(itemDto);
-      returnItems.push(returnItem);
-    }
-    newReturn.returnItems = returnItems;
-
-    // Handle the status //
-    const status = await this.statusRepository.findOneBy({
-      id: createReturnDto.statusId,
-    });
-    if (!status) {
-      throw new NotFoundException({
-        message: `No status with ID of (${createReturnDto.statusId})!`,
-      });
-    }
-    // newReturn.status = status;
-
-    return await this.returnRepository.save(newReturn);
-  }
-
-  async findAll(paginationDto: PaginationDto) {
-    const { page = 1, limit = 10 } = paginationDto;
-    const skip = (page - 1) * limit;
-
-    const [data, total] = await this.returnRepository.findAndCount({
-      skip,
-      take: limit,
+  // ================= UPDATE RETURN STATUS =================
+  async updateStatus(
+    returnId: number,
+    newStatusName: string,
+    branchId: number,
+  ) {
+    const ret = await this.returnRepo.findOne({
+      where: { id: returnId },
+      relations: [
+        'status',
+        'items',
+        'items.orderItem',
+        'items.orderItem.productItem',
+        'order',
+        'order.coupon',
+      ],
     });
 
-    const totalPages = Math.ceil(total / limit);
+    if (!ret) throw new NotFoundException(RETURN_MESSAGES.ERROR.RETURN_NOT_FOUND);
 
-    return {
-      data,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages,
-        hasNext: page < totalPages,
-        hasPrev: page > 1,
-      },
+    if (ret.order.branchId !== branchId) {
+      throw new ConflictException(RETURN_MESSAGES.ERROR.UNAUTHORIZED);
+    }
+
+    const current = ret.status.name;
+
+    const transitions: Record<string, string[]> = {
+      [RETURN_CONSTANTS.STATUS.REQUESTED]: [
+        RETURN_CONSTANTS.STATUS.APPROVED,
+        RETURN_CONSTANTS.STATUS.REJECTED,
+      ],
+      [RETURN_CONSTANTS.STATUS.APPROVED]: [
+        RETURN_CONSTANTS.STATUS.COMPLETED,
+      ],
     };
-  }
 
-  async findOne(id: number, relations: string[] = []) {
-    const returnObj = await this.returnRepository.findOne({
-      where: { id },
-      relations: relations,
-    });
-    if (!returnObj) {
-      throw new NotFoundException({
-        message: `No return with ID of (${id})!`,
-      });
+    if (!transitions[current]?.includes(newStatusName as string)) {
+      throw new ConflictException(
+        RETURN_MESSAGES.ERROR.INVALID_TRANSITION(current, newStatusName),
+      );
     }
 
-    return returnObj;
-  }
+    const newStatus = await this.statusRepo.findOneBy({
+      name: newStatusName,
+    });
 
-  async update(id: number, updateReturnDto: UpdateReturnDto) {
-    const returnObj = await this.findOne(id, ['order']); // get with order relation to access the inventory
+    await this.returnRepo.manager.transaction(async (em) => {
+      if (newStatusName === RETURN_CONSTANTS.STATUS.COMPLETED) {
+        const discountFactor = ret.order.coupon
+          ? 1 - ret.order.coupon.discountPercentage / 100
+          : 1;
 
-    Object.assign(returnObj, updateReturnDto);
+        let totalRefundAmount = 0;
 
-    // Handle return items //
+        for (const item of ret.items) {
+          const orderItem = item.orderItem;
 
-    if (updateReturnDto.returnItemDtos) {
-      const returnItemDtos = updateReturnDto.returnItemDtos;
-      // Ensure that all order item ids are valid
-      if (!this.validateAllOrderItemIds(returnItemDtos)) {
-        throw new NotFoundException({
-          message: `One or more order item ids are invalid!`,
-        });
-      }
+          orderItem.numberOfReturned += item.quantity;
 
-      // Ensure that the return items are unique based on the order item id
-      const uniqueReturnItemDtos = this.uniqueDtos(returnItemDtos);
+          const productItem = orderItem.productItem;
+          productItem.quantity += item.quantity;
 
-      // Update the product items and the return items
-      // Note: Store the data in temp lists before saving to achieve atomicity
-      const productItemsInvBuffer: ProductItemToInventory[] = [];
-      const returnItemsToUpdate: ReturnItem[] = [];
-      const returnItemsToAdd: CreateReturnItemDto[] = [];
-      for (const itemDto of uniqueReturnItemDtos) {
-        const existingItem = returnObj.returnItems.find(
-          (returnItem) => returnItem.orderItem.id === itemDto.orderItemId,
-        );
+          totalRefundAmount +=
+            item.quantity * orderItem.unitPrice * discountFactor;
 
-        if (existingItem) {
-          // Found? => just update the quantity of both the product item and the return item
+          await em.save(orderItem);
+          await em.save(productItem);
+        }
 
-          // Validate the number of returned items
-          if (
-            itemDto.numberOfItems - existingItem.numberOfItems >
-            existingItem.orderItem.numberOfItems -
-              existingItem.orderItem.numberOfReturned
-          ) {
-            throw new ConflictException({
-              message: `The number of items to return is greater than the number of items in the order of the ID (${itemDto.orderItemId})!`,
-            });
-          }
-          const difference = itemDto.numberOfItems - existingItem.numberOfItems;
-
-          // update the product item quantity
-          const productItemInv = await this.productItemInvRepository.findOneBy({
-            productItemId: existingItem.orderItem.productItemId,
-            inventoryId: returnObj.order.inventoryId,
-          });
-          productItemInv.numberOfValid += difference; // inventory quantity
-          productItemsInvBuffer.push(productItemInv);
-
-          // update the return quantity
-          existingItem.numberOfItems = itemDto.numberOfItems;
-          returnItemsToUpdate.push(existingItem);
-        } else {
-          // Not found? => create a new item
-
-          // Validate the quantity to be returned
-          const orderItem = await this.orderItemRepository.findOneBy({
-            id: itemDto.orderItemId,
-          });
-          if (itemDto.numberOfItems > orderItem.numberOfItems) {
-            throw new ConflictException({
-              message: `The number of items to return is greater than the number of items in the order of the ID (${itemDto.orderItemId})!`,
-            });
-          }
-
-          // Update the quantities
-          const productItemInv = await this.productItemInvRepository.findOneBy({
-            productItemId: orderItem.productItemId,
-            inventoryId: returnObj.order.inventoryId,
-          });
-          productItemInv.numberOfValid += itemDto.numberOfItems; // inventory quantity
-          productItemsInvBuffer.push(productItemInv);
-
-          returnItemsToAdd.push(itemDto);
+        const user = await em.findOne(User, { where: { id: ret.userId } });
+        if (user) {
+          user.balance += totalRefundAmount;
+          await em.save(User, user);
         }
       }
 
-      // Save the temp lists
-      for (const productItemInv of productItemsInvBuffer) {
-        const updateDto = new UpdateProductItemInventoryDto();
-        updateDto.numberOfValid = productItemInv.numberOfValid;
-        await this.productItemInvService.update(productItemInv.id, updateDto);
-      }
-      for (const returnItem of returnItemsToUpdate) {
-        await this.returnItemService.update(returnItem.id, returnItem);
-      }
-      for (const returnItemDto of returnItemsToAdd) {
-        const returnItem = await this.returnItemService.create(returnItemDto);
-        returnObj.returnItems.push(returnItem);
-      }
-    }
+      ret.status = newStatus;
+      await em.save(Return, ret);
+    });
 
-    // Update the order //
-    if (updateReturnDto.orderId) {
-      const order = await this.orderRepository.findOneBy({
-        id: updateReturnDto.orderId,
-      });
-      if (!order) {
-        throw new NotFoundException({
-          message: `No order with ID of (${updateReturnDto.orderId})!`,
-        });
-      }
-      returnObj.order = order;
-    }
-
-    // Update the status //
-    if (updateReturnDto.statusId) {
-      const status = await this.statusRepository.findOneBy({
-        id: updateReturnDto.statusId,
-      });
-      if (!status) {
-        throw new NotFoundException({
-          message: `No status with ID of (${updateReturnDto.statusId})!`,
-        });
-      }
-      // returnObj.status = status;
-    }
-
-    return await this.returnRepository.save(returnObj);
+    return ret;
   }
 
-  async remove(id: number) {
-    const returnObj = await this.findOne(id, ['order']);
+  async findAll(branchId?: number) {
+    return this.returnRepo.find({
+      relations: [
+        'items',
+        'items.orderItem',
+        'items.orderItem.productItem',
+        'order',
+        'status',
+      ],
+      order: { id: 'DESC' },
+    });
+  }
 
-    // delete all return items
-    try {
-      for (const returnItem of returnObj.returnItems) {
-        // update the product item quantity
-        const productItemInv = await this.productItemInvRepository.findOneBy({
-          productItemId: returnItem.orderItem.productItemId,
-          inventoryId: returnObj.order.inventoryId,
-        });
-        productItemInv.numberOfValid -= returnItem.numberOfItems;
+  async findAllByUser(userId: number) {
+    return this.returnRepo.find({
+      where: { userId },
+      relations: [
+        'items',
+        'items.orderItem',
+        'items.orderItem.productItem',
+        'order',
+        'status',
+      ],
+      order: { id: 'DESC' },
+    });
+  }
 
-        const updateDto = new UpdateProductItemInventoryDto();
-        updateDto.numberOfValid = productItemInv.numberOfValid;
-        await this.productItemInvService.update(productItemInv.id, updateDto);
+  async findOne(id: number, branchId: number) {
+    const query = this.returnRepo
+      .createQueryBuilder('return')
+      .leftJoinAndSelect('return.status', 'status')
+      .leftJoinAndSelect('return.items', 'items')
+      .leftJoinAndSelect('items.orderItem', 'orderItem')
+      .leftJoinAndSelect('orderItem.productItem', 'productItem')
+      .leftJoinAndSelect('return.order', 'order')
+      .where('return.id = :id', { id });
 
-        // then remove it
-        await this.returnItemService.remove(returnItem.id);
-      }
-    } catch (error) {
-      throw new HttpException(error.message, error.status || 500);
+    query.select([
+      'return.id',
+      'return.date',
+      'return.reason',
+      'return.orderId',
+      'status.id',
+      'status.name',
+      'status.nameAr',
+      'items.id',
+      'items.quantity',
+      'orderItem.id',
+      'orderItem.name',
+      'orderItem.unitPrice',
+      'orderItem.totalPrice',
+      'productItem.id',
+      'productItem.productId',
+      'productItem.name',
+      'productItem.mainPhoto',
+      'productItem.price',
+      'order.id',
+      'order.totalPrice',
+      'order.date',
+    ]);
+
+    const result = await query.getOne();
+
+    if (!result) {
+      throw new NotFoundException(`Return with ID ${id} not found`);
     }
 
-    await this.returnRepository.softRemove({ id });
-    return returnObj;
+    return result;
   }
 }

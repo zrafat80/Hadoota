@@ -10,15 +10,11 @@ import { branchesProviders } from 'src/branches/branches.providers';
 import { currencyProviders } from 'src/currency/currency.providers';
 import { unitsProviders } from 'src/units/units.providers';
 import { categoriesProviders } from 'src/categories/categories.providers';
-import { ProductItemInventoryModule } from 'src/product_item_inventory/product_item_inventory.module';
 import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
 import { ConfigModule } from '@nestjs/config';
-import { productItemInventoryProviders } from '../product_item_inventory/product_item_inventory.providers';
-import { inventoriesProviders } from '../inventories/inventories.providers';
-import { ExpiredProductsScheduler } from './scheduler/expired-products.scheduler';
 
 @Module({
-  imports: [ConfigModule, DatabaseModule, ProductItemInventoryModule], // Include the DatabaseModule for DataSource injection
+  imports: [ConfigModule, DatabaseModule], // Include the DatabaseModule for DataSource injection
   controllers: [ProductItemsController], // Add ProductItem controller
   providers: [
     ...productItemProviders,
@@ -31,9 +27,6 @@ import { ExpiredProductsScheduler } from './scheduler/expired-products.scheduler
     ...variationOptionsProviders,
     ProductItemService,
     CloudinaryService,
-    ...productItemInventoryProviders,
-    ...inventoriesProviders,
-    ExpiredProductsScheduler,
   ], // Add providers including related products
   exports: [ProductItemService], // Export ProductItemsService if other modules need it
 })

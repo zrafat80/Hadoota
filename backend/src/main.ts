@@ -3,15 +3,27 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { QueryFailedErrorFilter } from './common/filters/query-failed-error.filter';
-import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { SuccessInterceptor } from './common/interceptors/success.interceptor';
-import { LanguageInterceptor } from './common/interceptors/language.interceptor';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.enableCors();
+
+  // ✅ FIXED CORS (browser-safe)
+  app.enableCors({
+    origin: [
+      'http://localhost:3000',
+      'http://localhost:5173',
+      'http://localhost:3001',
+    ],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  });
+
   app.setGlobalPrefix('api/v1');
 
+  // ✅ Swagger
   const config = new DocumentBuilder()
     .setTitle('ERP backend API')
     .setVersion('1.0')
@@ -20,50 +32,39 @@ async function bootstrap() {
         type: 'http',
         scheme: 'bearer',
         bearerFormat: 'JWT',
-        name: 'JWT',
-        description: 'Enter JWT token',
         in: 'header',
       },
       'JWT-auth',
     )
     .build();
 
-  const documentFactory = () => {
-    const document = SwaggerModule.createDocument(app, config);
+  const document = SwaggerModule.createDocument(app, config);
 
-    // Apply JWT auth to all endpoints by default
-    const paths = document.paths;
-    Object.keys(paths).forEach((path) => {
-      Object.keys(paths[path]).forEach((method) => {
-        // Skip auth endpoints
-        if (!path.includes('/auth/login') && !path.includes('/auth/register')) {
-          paths[path][method].security = [{ 'JWT-auth': [] }];
-        }
-      });
+  // Apply JWT to all endpoints except auth
+  Object.keys(document.paths).forEach((path) => {
+    Object.keys(document.paths[path]).forEach((method) => {
+      if (!path.includes('/auth/login') && !path.includes('/auth/register')) {
+        document.paths[path][method].security = [{ 'JWT-auth': [] }];
+      }
     });
+  });
 
-    return document;
-  };
+  SwaggerModule.setup('api/v1/docs/swagger', app, document);
 
-  SwaggerModule.setup('/api/v1/docs/swagger', app, documentFactory);
+  // ✅ Validation
   app.useGlobalPipes(
     new ValidationPipe({
-      // exceptionFactory: (errors) => {
-      //   const validationMessages = errors.map((error) =>
-      //     Object.values(error.constraints).join(', '),
-      //   );
-      //   return new BadRequestException({
-      //     message: validationMessages.join(', '),
-      //   });
-      //   // TODO handle nested validation errors when no constraints but children in the error object
-      // },
       whitelist: true,
+      transform: true,
     }),
   );
-  app.useGlobalFilters(new GlobalExceptionFilter());
+
+  // ✅ Filters
   app.useGlobalFilters(new QueryFailedErrorFilter());
+
+  // ✅ Interceptors
   app.useGlobalInterceptors(new SuccessInterceptor());
-  app.useGlobalInterceptors(new LanguageInterceptor());
+
   await app.listen(process.env.PORT ?? 3000);
 }
 

@@ -116,6 +116,11 @@ export class PermissionsSeeder {
         name: 'ProductsController:findByCategory',
         description: 'Find products by category',
       },
+      {
+        name: 'OrdersController:findMyReturns',
+        description: 'Find my returns',
+      },
+
       { name: 'ProductsController:*', description: 'All products permissions' },
 
       // ProductItemsController permissions
@@ -123,6 +128,16 @@ export class PermissionsSeeder {
         name: 'ProductItemsController:findAll',
         description: 'Find all product items',
       },
+      { name: 'StatusController:create', description: 'Create status' },
+      { name: 'StatusController:findAll', description: 'Find all statuses' },
+      { name: 'StatusController:findOne', description: 'Find one status' },
+      {
+        name: 'StatusController:findOneByName',
+        description: 'Find status by name',
+      },
+      { name: 'StatusController:update', description: 'Update status' },
+      { name: 'StatusController:remove', description: 'Remove status' },
+      { name: 'StatusController:*', description: 'All statuses permissions' },
       {
         name: 'ProductItemsController:findOne',
         description: 'Find one product item',

@@ -8,7 +8,7 @@ export class CreateCategoryDto {
   // get Arabic name
   @IsOptional()
   @IsString({ message: 'The Arabic name must be a string.' })
-  nameAr?: string;
+  nameAr: string;
 
   @IsOptional()
   @IsString({ message: 'The description must be a string.' })
@@ -19,6 +19,5 @@ export class CreateCategoryDto {
   @IsString({ message: 'The Arabic description must be a string.' })
   descriptionAr?: string;
 
-  @IsNotEmpty({ message: 'The branch ID must not be empty.' })
-  branchId: number;
+
 }
